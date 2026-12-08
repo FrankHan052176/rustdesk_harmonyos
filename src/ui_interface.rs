@@ -188,6 +188,8 @@ pub fn get_option<T: AsRef<str>>(key: T) -> String {
 
 #[inline]
 pub fn use_texture_render() -> bool {
+    #[cfg(target_env = "ohos")]
+    return false;
     #[cfg(target_os = "android")]
     return false;
     #[cfg(target_os = "ios")]
@@ -197,7 +199,7 @@ pub fn use_texture_render() -> bool {
     return cfg!(feature = "flutter")
         && LocalConfig::get_option(keys::OPTION_TEXTURE_RENDER) == "Y";
 
-    #[cfg(target_os = "linux")]
+    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
     return cfg!(feature = "flutter")
         && LocalConfig::get_option(keys::OPTION_TEXTURE_RENDER) != "N";
 
@@ -373,7 +375,7 @@ pub fn test_if_valid_server(host: String, test_with_proxy: bool) -> String {
 
 #[inline]
 #[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
 pub fn get_sound_inputs() -> Vec<String> {
     let mut a = Vec::new();
     #[cfg(not(target_os = "linux"))]
@@ -575,11 +577,11 @@ pub fn set_socks(proxy: String, username: String, password: String) {
 #[inline]
 #[cfg(feature = "flutter")]
 pub fn get_proxy_status() -> bool {
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
     return ipc::get_proxy_status();
 
     // Currently, only the desktop version has proxy settings.
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
     return false;
 }
 
@@ -1268,9 +1270,9 @@ pub fn is_root() -> bool {
 #[cfg(any(target_os = "android", target_os = "ios", feature = "flutter"))]
 #[inline]
 pub fn check_super_user_permission() -> bool {
-    #[cfg(any(windows, target_os = "linux", target_os = "macos"))]
+    #[cfg(all(not(target_env = "ohos"), any(windows, target_os = "linux", target_os = "macos")))]
     return crate::platform::check_super_user_permission().unwrap_or(false);
-    #[cfg(not(any(windows, target_os = "linux", target_os = "macos")))]
+    #[cfg(any(target_env = "ohos", not(any(windows, target_os = "linux", target_os = "macos"))))]
     return true;
 }
 
@@ -1550,7 +1552,7 @@ pub fn option_synced() -> bool {
 }
 
 #[cfg(any(target_os = "android", feature = "flutter"))]
-#[cfg(not(any(target_os = "ios")))]
+#[cfg(not(any(target_os = "ios", target_env = "ohos")))]
 #[tokio::main(flavor = "current_thread")]
 pub(crate) async fn send_to_cm(data: &ipc::Data) {
     if let Ok(mut c) = ipc::connect(1000, "_cm").await {
@@ -1760,17 +1762,17 @@ pub fn check_hwcodec() {
 
 #[cfg(feature = "flutter")]
 pub fn get_unlock_pin() -> String {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
     return String::default();
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
     return ipc::get_unlock_pin();
 }
 
 #[cfg(feature = "flutter")]
 pub fn set_unlock_pin(pin: String) -> String {
-    #[cfg(any(target_os = "android", target_os = "ios"))]
+    #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos"))]
     return String::default();
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
     match ipc::set_unlock_pin(pin, true) {
         Ok(_) => String::default(),
         Err(err) => err.to_string(),

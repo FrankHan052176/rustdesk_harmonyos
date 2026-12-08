@@ -525,7 +525,7 @@ pub enum Data {
     InstallOption(Option<(String, String)>),
     #[cfg(all(
         feature = "flutter",
-        not(any(target_os = "android", target_os = "ios"))
+        not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
     ))]
     ControllingSessionCount(usize),
     #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
@@ -1271,7 +1271,7 @@ async fn handle(data: Data, stream: &mut Connection) {
         }
         #[cfg(all(
             feature = "flutter",
-            not(any(target_os = "android", target_os = "ios"))
+            not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
         ))]
         Data::ControllingSessionCount(count) => {
             crate::updater::update_controlling_session_count(count);
@@ -2013,7 +2013,7 @@ pub fn get_unlock_pin() -> String {
 }
 
 #[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
 pub async fn trusted_devices(request: authority::Request) -> ResultType<String> {
     const TIMEOUT_MS: u64 = 1000;
     let list = matches!(request, authority::Request::List);
@@ -2420,7 +2420,7 @@ pub async fn clear_wayland_screencast_restore_token(key: String) -> ResultType<b
 
 #[cfg(all(
     feature = "flutter",
-    not(any(target_os = "android", target_os = "ios"))
+    not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
 ))]
 #[tokio::main(flavor = "current_thread")]
 pub async fn update_controlling_session_count(count: usize) -> ResultType<()> {

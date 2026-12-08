@@ -26,9 +26,9 @@ use crate::{
     },
     display_service, ipc, privacy_mode, video_service, VERSION,
 };
-#[cfg(any(target_os = "android", target_os = "ios"))]
+#[cfg(any(target_os = "android", target_os = "ios", all(target_env = "ohos", feature = "flutter")))]
 use crate::{common::DEVICE_NAME, flutter::connection_manager::start_channel};
-#[cfg(target_env = "ohos")]
+#[cfg(all(target_env = "ohos", not(feature = "flutter")))]
 use crate::{common::DEVICE_NAME, ohos_ffi::connection_manager::start_channel};
 use cidr_utils::cidr::IpCidr;
 #[cfg(target_os = "android")]
@@ -719,6 +719,12 @@ impl Connection<'_> {
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
         };
+        #[cfg(all(target_env = "ohos", feature = "flutter"))]
+        {
+            if !crate::platform::ohos::is_ohos_input_authorized() {
+                conn.keyboard = false;
+            }
+        }
         #[cfg(target_env = "ohos")]
         {
             // Injection is granted at runtime (API 20+), and the app asks for it
@@ -3458,6 +3464,10 @@ impl Connection<'_> {
                     } {
                         log::debug!("call_main_service_pointer_input fail:{}", e);
                     }
+                    #[cfg(target_env = "ohos")]
+                    if self.peer_keyboard_enabled() {
+                        crate::platform::ohos::handle_pointer(&pde, self.inner.id());
+                    }
                     #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
                     if self.peer_keyboard_enabled() {
                         MOUSE_MOVE_TIME.store(get_time(), Ordering::SeqCst);
@@ -5221,6 +5231,19 @@ impl Connection<'_> {
         if let Ok(q) = o.lock_after_session_end.enum_value() {
             if q != BoolOption::NotSet {
                 self.lock_after_session_end = q == BoolOption::Yes;
+            }
+        }
+        #[cfg(target_env = "ohos")]
+        if let Ok(q) = o.show_remote_cursor.enum_value() {
+            if q != BoolOption::NotSet {
+                self.show_remote_cursor = q == BoolOption::Yes;
+                if let Some(s) = self.server.upgrade() {
+                    s.write().unwrap().subscribe(
+                        crate::server::input_service::NAME_POS,
+                        self.inner.clone(),
+                        self.show_remote_cursor,
+                    );
+                }
             }
         }
         #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]

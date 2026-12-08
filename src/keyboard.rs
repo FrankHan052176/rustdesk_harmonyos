@@ -1639,7 +1639,7 @@ pub fn keycode_to_rdev_key(keycode: u32) -> Key {
 }
 
 #[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
 pub mod input_source {
     #[cfg(target_os = "macos")]
     use hbb_common::log;

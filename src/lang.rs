@@ -114,6 +114,7 @@ pub const LANGS: &[(&str, &str)] = &[
 pub(crate) fn cjk_ui_unavailable() -> bool {
     cfg!(all(
         target_os = "linux",
+        not(target_env = "ohos"),
         target_arch = "aarch64",
         feature = "flutter"
     ))

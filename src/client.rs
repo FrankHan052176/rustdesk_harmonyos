@@ -4065,10 +4065,32 @@ pub enum MediaData {
     AudioFrame(Box<AudioFrame>),
     AudioFormat(AudioFormat),
     Reset,
+    #[cfg(all(target_env = "ohos", feature = "flutter"))]
+    OhosReset(mpsc::Sender<()>),
     RecordScreen(bool),
 }
 
 pub type MediaSender = mpsc::Sender<MediaData>;
+
+#[cfg(all(target_env = "ohos", feature = "flutter"))]
+struct OhosVideoLifetime(Arc<(Mutex<usize>, std::sync::Condvar)>);
+
+#[cfg(all(target_env = "ohos", feature = "flutter"))]
+impl OhosVideoLifetime {
+    fn new(state: Arc<(Mutex<usize>, std::sync::Condvar)>) -> Self {
+        *state.0.lock().unwrap() += 1;
+        Self(state)
+    }
+}
+
+#[cfg(all(target_env = "ohos", feature = "flutter"))]
+impl Drop for OhosVideoLifetime {
+    fn drop(&mut self) {
+        let (count, stopped) = &*self.0;
+        *count.lock().unwrap() -= 1;
+        stopped.notify_all();
+    }
+}
 
 /// Start video thread.
 ///
@@ -4091,8 +4113,13 @@ pub fn start_video_thread<F, T>(
     let mut video_callback = video_callback;
     let mut last_chroma = None;
     let is_view_camera = session.is_view_camera();
+    #[cfg(all(target_env = "ohos", feature = "flutter"))]
+    let video_lifetime = OhosVideoLifetime::new(session.ohos_video_lifetime.clone());
 
     std::thread::spawn(move || {
+        // Declared before video_handler: its Drop runs after the decoder's Drop.
+        #[cfg(all(target_env = "ohos", feature = "flutter"))]
+        let _video_lifetime = video_lifetime;
         #[cfg(windows)]
         sync_cpu_usage();
         get_hwcodec_config();
@@ -4215,6 +4242,17 @@ pub fn start_video_thread<F, T>(
                         if let Some(handler) = video_handler.as_mut() {
                             handler.reset(None);
                         }
+                        #[cfg(all(target_env = "ohos", feature = "flutter"))]
+                        session.refresh_video(display as _);
+                    }
+                    #[cfg(all(target_env = "ohos", feature = "flutter"))]
+                    MediaData::OhosReset(done) => {
+                        // Drop the Surface decoder before acknowledging Flutter's
+                        // texture owner instead of creating a buffer decoder mid-detach
+                        // (which would fail on a stray P-frame during teardown/pause).
+                        video_handler = None;
+                        session.refresh_video(display as _);
+                        let _ = done.send(());
                     }
                     MediaData::RecordScreen(start) => {
                         let id = session.lc.read().unwrap().id.clone();
@@ -4651,7 +4689,7 @@ pub fn handle_login_error(
 // "Switch sides" requires the incoming-only client to connect back to its
 // controlling peer; verify the local pending uuid before opening the connection.
 #[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
 async fn is_switch_sides_back(conn_type: ConnType, interface: &impl Interface) -> bool {
     if conn_type != ConnType::DEFAULT_CONN {
         return false;
@@ -4685,13 +4723,13 @@ async fn is_switch_sides_back(conn_type: ConnType, interface: &impl Interface) -
     lc.id == id && current_uuid.as_ref() == Some(&uuid)
 }
 
-#[cfg(not(all(feature = "flutter", not(any(target_os = "android", target_os = "ios")))))]
+#[cfg(not(all(feature = "flutter", not(any(target_os = "android", target_os = "ios", target_env = "ohos")))))]
 async fn is_switch_sides_back(_conn_type: ConnType, _interface: &impl Interface) -> bool {
     false
 }
 
 #[cfg(feature = "flutter")]
-#[cfg(not(any(target_os = "android", target_os = "ios")))]
+#[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
 async fn request_local_switch_sides_uuid(
     id: &str,
     uuid: &Uuid,
@@ -4748,7 +4786,7 @@ pub async fn handle_hash(
 
     // switch_uuid
     #[cfg(feature = "flutter")]
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
     {
         let uuid = lc.write().unwrap().switch_uuid.take();
         if let Some(uuid) = uuid {
@@ -5155,6 +5193,8 @@ pub enum Data {
     AnswerVoiceCall(bool),
     ContinueInsecureConnection,
     ResetDecoder(Option<usize>),
+    #[cfg(all(target_env = "ohos", feature = "flutter"))]
+    OhosVideoBarrier(mpsc::Sender<Result<Vec<mpsc::Receiver<()>>, ()>>),
     RenameFile((i32, String, String, bool)),
     TakeScreenshot((i32, String)),
 }

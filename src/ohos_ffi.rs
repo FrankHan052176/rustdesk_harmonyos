@@ -103,6 +103,11 @@ impl OhosHandler {
 }
 
 impl InvokeUiSession for OhosHandler {
+    #[cfg(feature = "flutter")]
+    fn is_multi_ui_session(&self) -> bool {
+        false
+    }
+
     fn ohos_session_id(&self) -> SessionID {
         self.session_id
     }
@@ -629,9 +634,20 @@ pub extern "C" fn ohos_init_video(
     let Some(session_id) = parse_session_id(session_id) else {
         return -1;
     };
-    if display < 0 || surface_id == 0 || width <= 0 || height <= 0
-        || !SESSIONS.read().unwrap().contains_key(&session_id)
-    {
+    if display < 0 || surface_id == 0 || width <= 0 || height <= 0 {
+        return -1;
+    }
+    #[cfg(feature = "flutter")]
+    if let Some(result) = crate::flutter::ohos_init_video(
+        session_id,
+        display as usize,
+        surface_id,
+        width,
+        height,
+    ) {
+        return result;
+    }
+    if !SESSIONS.read().unwrap().contains_key(&session_id) {
         return -1;
     }
     scrap::ohos::direct_render::register(
@@ -660,6 +676,12 @@ pub extern "C" fn ohos_deinit_video(session_id: *const c_char) -> c_int {
     let Some(session_id) = parse_session_id(session_id) else {
         return -1;
     };
+    // Flutter's platform bridge invokes this on a worker, then releases the
+    // texture only after all old Surface decoders have finished resetting.
+    #[cfg(feature = "flutter")]
+    if let Some(result) = crate::flutter::ohos_deinit_video(session_id) {
+        return result;
+    }
     scrap::ohos::direct_render::unregister(session_id.as_u128());
     if let Some(session) = get_session_by_session_id(&session_id) {
         session.send(Data::ResetDecoder(None));
@@ -1333,6 +1355,12 @@ pub fn cm_write_clipboard(clipboards: &MultiClipboards) {
 
 fn register_capture_state_hook() {
     scrap::ohos::screencap::set_on_state_change(Some(Box::new(|state| {
+        if state == 0 {
+            crate::platform::ohos::start_cursor_monitor();
+        } else {
+            crate::platform::ohos::stop_cursor_monitor();
+            crate::platform::ohos::release_pressed_input();
+        }
         push_event("server_capture_state", &[("state", &state.to_string())]);
     })));
 }
@@ -1553,6 +1581,8 @@ pub extern "C" fn ohos_capture_start(width: c_int, height: c_int) -> c_int {
 
 #[no_mangle]
 pub extern "C" fn ohos_capture_stop() -> c_int {
+    crate::platform::ohos::stop_cursor_monitor();
+    crate::platform::ohos::release_pressed_input();
     scrap::ohos::screencap::stop();
     push_event("server_capture_state", &[("state", "2")]);
     0
@@ -1575,4 +1605,17 @@ pub extern "C" fn ohos_capture_running() -> c_int {
     } else {
         0
     }
+}
+
+/// Reports whether this process can inject host input (2 = AUTHORIZED, 0 = UNAUTHORIZED).
+#[no_mangle]
+pub extern "C" fn ohos_flutter_host_input_status() -> c_int {
+    crate::platform::ohos::host_input_status()
+}
+
+/// Updates the runtime `ohos.permission.CONTROL_DEVICE` grant state from ArkTS.
+#[no_mangle]
+pub extern "C" fn ohos_flutter_set_host_input_permission(granted: c_int) -> c_int {
+    crate::platform::ohos::set_control_device_granted(granted != 0);
+    crate::platform::ohos::host_input_status()
 }

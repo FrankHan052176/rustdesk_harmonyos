@@ -70,6 +70,8 @@ pub struct Session<T: InvokeUiSession> {
     pub lc: Arc<RwLock<LoginConfigHandler>>,
     pub sender: Arc<RwLock<Option<mpsc::UnboundedSender<Data>>>>,
     pub thread: Arc<Mutex<Option<std::thread::JoinHandle<()>>>>,
+    #[cfg(all(target_env = "ohos", feature = "flutter"))]
+    pub ohos_video_lifetime: Arc<(Mutex<usize>, std::sync::Condvar)>,
     pub ui_handler: T,
     pub server_keyboard_enabled: Arc<RwLock<bool>>,
     pub server_file_transfer_enabled: Arc<RwLock<bool>>,
@@ -1509,11 +1511,11 @@ impl<T: InvokeUiSession> Session<T> {
         self.send(Data::ElevateWithLogon(username, password));
     }
 
-    #[cfg(any(target_os = "android", target_os = "ios", not(feature = "flutter")))]
+    #[cfg(any(target_os = "android", target_os = "ios", target_env = "ohos", not(feature = "flutter")))]
     pub fn switch_sides(&self) {}
 
     #[cfg(feature = "flutter")]
-    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
     #[tokio::main(flavor = "current_thread")]
     pub async fn switch_sides(&self) {
         match crate::ipc::connect(1000, "").await {
@@ -1717,6 +1719,8 @@ pub trait InvokeUiSession: Send + Sync + Clone + 'static + Sized + Default {
     fn ohos_session_id(&self) -> SessionID {
         Default::default()
     }
+    #[cfg(all(target_env = "ohos", feature = "flutter"))]
+    fn on_ohos_video_output(&self, _display: usize, _surface: bool) {}
     fn set_cursor_data(&self, cd: CursorData);
     fn set_cursor_id(&self, id: String);
     fn set_cursor_position(&self, cp: CursorPosition);

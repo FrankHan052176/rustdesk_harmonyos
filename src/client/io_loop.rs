@@ -1468,6 +1468,22 @@ impl<T: InvokeUiSession> Remote<T> {
                     }
                 }
             }
+            #[cfg(all(target_env = "ohos", feature = "flutter"))]
+            Data::OhosVideoBarrier(done) => {
+                let mut barriers = Vec::new();
+                let mut submitted = true;
+                for video in self.video_threads.values() {
+                    let (sender, receiver) = std::sync::mpsc::channel();
+                    if video.video_sender.send(MediaData::OhosReset(sender)).is_err() {
+                        submitted = false;
+                        break;
+                    }
+                    barriers.push(receiver);
+                }
+                // Never wait in the connection loop: the NAPI worker owns the
+                // wait, keeping networking and Flutter's UI thread responsive.
+                let _ = done.send(if submitted { Ok(barriers) } else { Err(()) });
+            }
             Data::ResetDecoder(display) => match display {
                 Some(display) => {
                     if let Some(v) = self.video_threads.get_mut(&display) {
@@ -1892,7 +1908,7 @@ impl<T: InvokeUiSession> Remote<T> {
                             crate::flutter::update_file_clipboard_required();
 
                             #[cfg(feature = "flutter")]
-                            #[cfg(not(target_os = "ios"))]
+                            #[cfg(not(any(target_os = "ios", target_env = "ohos")))]
                             let rx = Client::try_start_clipboard(None);
                             #[cfg(not(feature = "flutter"))]
                             #[cfg(not(any(target_os = "android", target_os = "ios", target_env = "ohos")))]
@@ -1973,7 +1989,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     if clipboard_allowed {
                         #[cfg(all(
                             feature = "flutter",
-                            not(any(target_os = "android", target_os = "ios"))
+                            not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
                         ))]
                         if self.handler.is_text_clipboard_required()
                             && crate::clipboard::is_sync_clipboard_between_sessions_enabled()
@@ -2011,7 +2027,7 @@ impl<T: InvokeUiSession> Remote<T> {
                     if clipboard_allowed {
                         #[cfg(all(
                             feature = "flutter",
-                            not(any(target_os = "android", target_os = "ios"))
+                            not(any(target_os = "android", target_os = "ios", target_env = "ohos"))
                         ))]
                         if self.handler.is_text_clipboard_required()
                             && crate::clipboard::is_sync_clipboard_between_sessions_enabled()
@@ -3058,6 +3074,8 @@ impl<T: InvokeUiSession> Remote<T> {
                   _texture: *mut c_void,
                   pixelbuffer: bool| {
                 *frame_count.write().unwrap() += 1;
+                #[cfg(all(target_env = "ohos", feature = "flutter"))]
+                handler.on_ohos_video_output(display, !pixelbuffer);
                 if pixelbuffer {
                     handler.on_rgba(display, data);
                 } else {
