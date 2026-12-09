@@ -17,6 +17,10 @@
       "value": "允许 HomoDesk 与已授权的远程桌面会话同步剪贴板文本。"
     },
     {
+      "name": "INPUT_MONITORING_reason",
+      "value": "用于在开启受控端桌面共享时监听本机鼠标移动，实时同步光标位置至远端。"
+    },
+    {
       "name": "CUSTOM_SCREEN_RECORDING_reason",
       "value": "允许 HomoDesk 在开启受控端屏幕共享时免除重复隐私确认弹窗。"
     },

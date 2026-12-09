@@ -15,6 +15,18 @@
     {
       "name": "READ_PASTEBOARD_reason",
       "value": "Allow HomoDesk to synchronize clipboard text with authorized remote desktop sessions."
+    },
+    {
+      "name": "INPUT_MONITORING_reason",
+      "value": "Used during controlled-side screen sharing to monitor local mouse movement and sync cursor position to remote controllers."
+    },
+    {
+      "name": "CUSTOM_SCREEN_RECORDING_reason",
+      "value": "Allow HomoDesk to start controlled-side screen sharing without repeated privacy alerts."
+    },
+    {
+      "name": "CONTROL_DEVICE_reason",
+      "value": "Allow authorized remote controllers to inject mouse, touch, and keyboard input on this device."
     }
   ]
 }

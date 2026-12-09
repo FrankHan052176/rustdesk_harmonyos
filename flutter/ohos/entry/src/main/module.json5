@@ -80,7 +80,14 @@
         "name": "ohos.permission.GET_NETWORK_INFO"
       },
       {
-        "name": "ohos.permission.INPUT_MONITORING"
+        "name": "ohos.permission.INPUT_MONITORING",
+        "reason": "$string:INPUT_MONITORING_reason",
+        "usedScene": {
+          "when": "inuse",
+          "abilities": [
+            "EntryAbility"
+          ]
+        }
       },
       {
         "name": "ohos.permission.CUSTOM_SCREEN_RECORDING",
