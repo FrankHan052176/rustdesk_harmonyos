@@ -10,11 +10,11 @@
     },
     {
       "name": "EntryAbility_label",
-      "value": "RustDesk Unofficial"
+      "value": "HomoDesk"
     },
     {
       "name": "READ_PASTEBOARD_reason",
-      "value": "Allow RustDesk Unofficial to synchronize clipboard text with authorized remote desktop sessions."
+      "value": "Allow HomoDesk to synchronize clipboard text with authorized remote desktop sessions."
     }
   ]
 }

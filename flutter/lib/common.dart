@@ -55,6 +55,7 @@ final navigationBarKey = GlobalKey();
 final isAndroid = isAndroid_;
 final isIOS = isIOS_;
 final isOhos = isOhos_;
+const String kOhosAppName = 'HomoDesk';
 final isWindows = isWindows_;
 final isMacOS = isMacOS_;
 final isLinux = isLinux_;
@@ -1605,7 +1606,14 @@ String translate(String name) {
   if (name.startsWith('Failed to') && name.contains(': ')) {
     return name.split(': ').map((x) => translate(x)).join(': ');
   }
-  return platformFFI.translate(name, localeName);
+  final translated = platformFFI.translate(name, localeName);
+  if (isOhos &&
+      translated.contains('RustDesk') &&
+      !name.startsWith('upgrade_rustdesk_server_pro') &&
+      name != 'powered_by_me') {
+    return translated.replaceAll('RustDesk', kOhosAppName);
+  }
+  return translated;
 }
 
 // This function must be kept the same as the one in rust and sciter code.
@@ -2650,7 +2658,7 @@ connect(BuildContext context, String id,
           'password': password,
           'connToken': connToken,
           'isSharedPassword': isSharedPassword,
-        }, '${bind.mainGetAppNameSync()} - $id');
+        }, '$appName - $id');
       } catch (error) {
         debugPrint('Failed to open OHOS session window (${error.runtimeType})');
         showToast(translate('Failed to open a new window'));
@@ -3131,7 +3139,7 @@ int versionCmp(String v1, String v2) {
 }
 
 String getWindowName({WindowType? overrideType}) {
-  final name = bind.mainGetAppNameSync();
+  final name = appName;
   switch (overrideType ?? kWindowType) {
     case WindowType.Main:
       return name;
@@ -4314,6 +4322,9 @@ List<String> getPrinterNames() {
 
 String _appName = '';
 String get appName {
+  if (isOhos) {
+    return kOhosAppName;
+  }
   if (_appName.isEmpty) {
     _appName = bind.mainGetAppNameSync();
   }

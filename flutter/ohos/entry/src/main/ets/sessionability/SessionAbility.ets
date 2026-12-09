@@ -26,7 +26,7 @@ export default class SessionAbility extends FlutterAbility {
       }
     }
     this.platformBridge = new RustDeskPlatformBridge(
-      RustDeskSessionWindows.take(windowId) ?? new RustDeskSessionLaunch(windowId, '', 'RustDesk'));
+      RustDeskSessionWindows.take(windowId) ?? new RustDeskSessionLaunch(windowId, '', 'HomoDesk'));
     super.onCreate(want, launchParam);
   }
 
