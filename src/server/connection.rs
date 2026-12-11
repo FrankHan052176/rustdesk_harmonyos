@@ -719,12 +719,6 @@ impl Connection<'_> {
             conn_audit_primary_auth: ConnAuditPrimaryAuth::None,
             conn_audit_two_factor: ConnAuditTwoFactor::None,
         };
-        #[cfg(all(target_env = "ohos", feature = "flutter"))]
-        {
-            if !crate::platform::ohos::is_ohos_input_authorized() {
-                conn.keyboard = false;
-            }
-        }
         #[cfg(target_env = "ohos")]
         {
             // Injection is granted at runtime (API 20+), and the app asks for it
@@ -3541,7 +3535,7 @@ impl Connection<'_> {
                         return true;
                     }
                     if self.peer_keyboard_enabled() {
-                        crate::platform::ohos::handle_key(&me);
+                        crate::platform::ohos::handle_key(&me, &self.lr.my_platform);
                     }
                     self.update_auto_disconnect_timer();
                 }

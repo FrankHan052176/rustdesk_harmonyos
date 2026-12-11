@@ -1559,10 +1559,12 @@ fn letter(c: u8) -> i32 {
     KEYCODE_A + (c - b'a') as i32
 }
 
-/// RustDesk reports the peer as "Linux", so map-mode `chr` is an X11 key code.
+/// Maps an X11 keycode (evdev code + 8) to an OpenHarmony keycode.
+///
+/// This host reports `pi.platform = "HarmonyOS"`, so desktop and OHOS
+/// controllers fall through to their Linux/X11 branch in `_map_keyboard_mode`,
+/// while Android and iOS controllers send raw USB HID usages instead.
 fn linux_keycode_to_ohos(code: i32) -> Option<i32> {
-    // The peer is advertised as "Linux", so map-mode events carry X11
-    // keycodes (evdev code + 8), not raw evdev codes.
     Some(match code {
         9 => KEYCODE_ESCAPE,
         10..=18 => KEYCODE_0 + (code - 9),
@@ -1835,16 +1837,35 @@ fn describe_key(evt: &KeyEvent) -> String {
     }
 }
 
+fn is_mobile_hid_platform(peer_platform: &str) -> bool {
+    peer_platform.eq_ignore_ascii_case("android") || peer_platform.eq_ignore_ascii_case("ios")
+}
+
+/// Decodes a map/translate `chr` position code using the controller's platform.
+///
+/// X11 keycodes (9..=135) and USB HID usages overlap heavily, so falling back
+/// across the two tables would mis-map keys. Android/iOS controllers send raw
+/// USB HID usages for a `"HarmonyOS"` peer; desktop and OHOS controllers send
+/// X11 Linux keycodes.
+fn position_code_to_ohos(masked: u32, peer_platform: &str) -> Option<i32> {
+    if is_mobile_hid_platform(peer_platform) {
+        rdev_key_to_ohos(rdev::usb_hid_key_from_code(masked))
+    } else {
+        linux_keycode_to_ohos(masked as i32)
+    }
+}
+
 /// Feed a RustDesk `KeyEvent` into the async system injector.
-pub fn handle_key(evt: &KeyEvent) {
+pub fn handle_key(evt: &KeyEvent, peer_platform: &str) {
     let mode = evt.mode.enum_value().unwrap_or(KeyboardMode::Map);
     if !KEY_EVENT_LOGGED.swap(true, Ordering::Relaxed) {
         log::info!(
-            "ohos input: key event mode={} press={} down={} {}",
+            "ohos input: key event mode={} press={} down={} {} platform={}",
             evt.mode.value(),
             evt.press,
             evt.down,
-            describe_key(evt)
+            describe_key(evt),
+            peer_platform
         );
     }
     match &evt.union {
@@ -1866,11 +1887,7 @@ pub fn handle_key(evt: &KeyEvent) {
             let code = *code;
             let masked = code & 0xFFFF;
             if mode != KeyboardMode::Legacy {
-                // Map and translate modes send a position code here (X11 Linux keycode,
-                // or raw USB HID usage from mobile/Web HID callers).
-                let ohos_code = linux_keycode_to_ohos(masked as i32)
-                    .or_else(|| rdev_key_to_ohos(rdev::usb_hid_key_from_code(masked)));
-                match ohos_code {
+                match position_code_to_ohos(masked, peer_platform) {
                     Some(keycode) => {
                         track_shift(keycode, evt);
                         apply_key(keycode, false, evt);
@@ -1878,8 +1895,9 @@ pub fn handle_key(evt: &KeyEvent) {
                     None => hbb_common::throttled_log!(
                         Duration::from_secs(60),
                         debug,
-                        "ohos input: unsupported position code {}",
-                        code
+                        "ohos input: unsupported position code {} (platform={})",
+                        code,
+                        peer_platform
                     ),
                 }
                 return;
@@ -1907,5 +1925,30 @@ pub fn handle_key(evt: &KeyEvent) {
             }
         }
         _ => {}
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn mobile_hid_codes_do_not_collide_with_x11_keycodes() {
+        assert_eq!(position_code_to_ohos(0x04, "Android"), Some(letter(b'a')));
+        assert_eq!(position_code_to_ohos(0x0A, "Android"), Some(letter(b'g')));
+        assert_eq!(position_code_to_ohos(0x28, "Android"), Some(KEYCODE_ENTER));
+        assert_eq!(position_code_to_ohos(0x2C, "iOS"), Some(KEYCODE_SPACE));
+        assert_eq!(position_code_to_ohos(0x0A, "android"), Some(letter(b'g')));
+        assert_eq!(position_code_to_ohos(0x2C, "ios"), Some(KEYCODE_SPACE));
+    }
+
+    #[test]
+    fn desktop_and_ohos_x11_codes_do_not_fall_back_to_hid() {
+        assert_eq!(position_code_to_ohos(10, "Linux"), Some(KEYCODE_0 + 1));
+        assert_eq!(position_code_to_ohos(40, "Windows"), Some(letter(b'd')));
+        assert_eq!(position_code_to_ohos(44, "Mac OS"), Some(letter(b'j')));
+        assert_eq!(position_code_to_ohos(36, "HarmonyOS"), Some(KEYCODE_ENTER));
+        // HID 0x04 ('a') is outside the X11 keycode table and must not fall back.
+        assert_eq!(position_code_to_ohos(0x04, "Linux"), None);
     }
 }

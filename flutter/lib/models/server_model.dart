@@ -768,8 +768,10 @@ class ServerModel with ChangeNotifier {
         requireControlDeviceOnly || !platformFFI.isOhosHostInputAuthorized;
     if (!missingScreenRecording && !missingControlDevice) return;
     final missingItems = <String>[
-      if (missingScreenRecording) '• CUSTOM_SCREEN_RECORDING（无弹窗录屏）',
-      if (missingControlDevice) '• CONTROL_DEVICE（远程键鼠控制）',
+      if (missingScreenRecording)
+        '• CUSTOM_SCREEN_RECORDING (${translate('Screen recording without confirmation prompts')})',
+      if (missingControlDevice)
+        '• CONTROL_DEVICE (${translate('Remote keyboard and mouse control')})',
     ];
     final dialogManager = parent.target?.dialogManager ?? gFFI.dialogManager;
     const dialogTag = 'ohos-host-acl-permission';
@@ -791,16 +793,18 @@ class ServerModel with ChangeNotifier {
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
-            const Text('当前设备缺少以下受限系统权限，部分被控功能可能受限：'),
+            Text(translate(
+                'This device is missing the following restricted system permissions. Some controlled-side features may be limited:')),
             const SizedBox(height: 8),
             ...missingItems.map((item) => Text(item)),
             const SizedBox(height: 10),
-            const Text('请前往 系统设置 → 隐私和安全 中为本应用开启对应权限。'),
+            Text(translate(
+                'Please enable the permissions in System Settings → Privacy & security.')),
           ],
         ),
         actions: [
-          dialogButton('知道了', onPressed: close, isOutline: true),
-          dialogButton('前往设置', onPressed: openSettings),
+          dialogButton('Close', onPressed: close, isOutline: true),
+          dialogButton('Open System Setting', onPressed: openSettings),
         ],
         onSubmit: openSettings,
         onCancel: close,

@@ -107,6 +107,32 @@ pub(crate) fn ohos_deinit_video(id: SessionID) -> Option<c_int> {
     Some(0)
 }
 
+#[cfg(target_env = "ohos")]
+pub(crate) fn ohos_cleanup_video_session(session: &FlutterSession) {
+    let retained = OHOS_VIDEO_SESSIONS
+        .lock()
+        .unwrap()
+        .values()
+        .any(|s| Arc::ptr_eq(s, session));
+    if !retained {
+        return;
+    }
+    // Fallback cleanup when `ohos_deinit_video` returned an error or was
+    // skipped during abnormal window teardown: unregister first so no late
+    // decoder rebuild binds the Surface, then wait for running video workers'
+    // decoder destructors before dropping the retained session entry.
+    scrap::ohos::direct_render::unregister(session.ohos_session_id().as_u128());
+    let (count, stopped) = &*session.ohos_video_lifetime;
+    let mut count = count.lock().unwrap();
+    while *count != 0 {
+        count = stopped.wait(count).unwrap();
+    }
+    OHOS_VIDEO_SESSIONS
+        .lock()
+        .unwrap()
+        .retain(|_, s| !Arc::ptr_eq(s, session));
+}
+
 lazy_static::lazy_static! {
     pub(crate) static ref CUR_SESSION_ID: RwLock<SessionID> = Default::default(); // For desktop only
     static ref GLOBAL_EVENT_STREAM: RwLock<HashMap<String, StreamSink<String>>> = Default::default(); // rust to dart event channel
@@ -2277,6 +2303,8 @@ pub mod sessions {
                 session.close_event_stream(session_id);
             }
             session.close();
+            #[cfg(target_env = "ohos")]
+            super::ohos_cleanup_video_session(session);
         }
         sessions.len()
     }
