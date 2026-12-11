@@ -105,6 +105,7 @@ class PlatformFFI {
   _OhosSetHostInputPermissionDart? _ohosSetHostInputPermission;
   bool _ohosCustomScreenRecordingGranted = false;
   bool _ohosControlDeviceGranted = false;
+  bool _ohosHostInputAuthorized = false;
 
   /// Whether the OpenHarmony core is capturing the screen for the controlled side.
   ///
@@ -117,13 +118,17 @@ class PlatformFFI {
 
   bool get isOhosControlDeviceGranted => _ohosControlDeviceGranted;
 
-  /// Whether the core holds an OS authorization for injecting input into the
-  /// captured display. Without it every injected event is dropped, so the input
-  /// permission must stay off and must not be offered.
-  bool get isOhosHostInputAuthorized =>
-      isOhos &&
-      _ohosHostInputStatus != null &&
-      _ohosHostInputStatus!() == ohosHostInputAuthorized;
+  /// Cached OS authorization state for injecting input into the captured display.
+  ///
+  /// Refreshed via [syncOhosHostPermissions] and [startOhosHost] so widget
+  /// rebuilds do not trigger synchronous native binder checks.
+  bool get isOhosHostInputAuthorized => isOhos && _ohosHostInputAuthorized;
+
+  void _refreshOhosHostInputAuthorized() {
+    _ohosHostInputAuthorized = isOhos &&
+        _ohosHostInputStatus != null &&
+        _ohosHostInputStatus!() == ohosHostInputAuthorized;
+  }
 
   static String get localeName => isOhos && _ohosLocaleName.isNotEmpty
       ? _ohosLocaleName
@@ -615,9 +620,15 @@ class PlatformFFI {
       final customScreenRecording = perms?['customScreenRecording'] == true;
       _ohosControlDeviceGranted = controlDevice;
       _ohosCustomScreenRecordingGranted = customScreenRecording;
-      _ohosSetHostInputPermission?.call(controlDevice ? 1 : 0);
+      final status = _ohosSetHostInputPermission?.call(controlDevice ? 1 : 0);
+      if (status != null) {
+        _ohosHostInputAuthorized = status == ohosHostInputAuthorized;
+      } else {
+        _refreshOhosHostInputAuthorized();
+      }
       debugPrint('OHOS host ACL permissions: $perms');
     } catch (error) {
+      _refreshOhosHostInputAuthorized();
       debugPrint('OHOS host permission check failed: $error');
     }
   }
@@ -654,6 +665,7 @@ class PlatformFFI {
       return 'Failed to start the HarmonyOS screen capture';
     }
     _ohosServerStartService();
+    _refreshOhosHostInputAuthorized();
     return '';
   }
 

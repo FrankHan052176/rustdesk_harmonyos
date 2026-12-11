@@ -4499,8 +4499,11 @@ class FFI {
   Future<void> waitForClose() => _closeFuture ?? Future<void>.value();
 
   Future<void> _closeNativeSession() async {
-    if (isOhos) await ohosVideoTexture.close();
-    await bind.sessionClose(sessionId: sessionId);
+    try {
+      if (isOhos) await ohosVideoTexture.close();
+    } finally {
+      await bind.sessionClose(sessionId: sessionId);
+    }
   }
 
   Future<void> _close({required bool closeSession}) async {

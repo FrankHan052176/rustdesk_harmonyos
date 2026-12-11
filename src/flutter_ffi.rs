@@ -314,6 +314,8 @@ pub fn session_close(session_id: SessionID) {
         crate::keyboard::release_remote_keys("map");
         session.close_event_stream(session_id);
         session.close();
+        #[cfg(target_env = "ohos")]
+        crate::flutter::ohos_cleanup_video_session(&session);
     }
 }
 
