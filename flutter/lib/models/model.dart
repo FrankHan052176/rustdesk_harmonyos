@@ -443,7 +443,7 @@ class FfiModel with ChangeNotifier {
           }
         }
       } else if (name == "cm_file_transfer_log") {
-        if (isDesktop) {
+        if (isDesktopUi) {
           gFFI.cmFileModel.onFileTransferLog(evt);
         }
       } else if (name == 'sync_peer_option') {
@@ -2385,7 +2385,9 @@ class CanvasModel with ChangeNotifier {
       isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.right : 0;
   static double get topToEdge => isDesktop
       ? tabBarHeight + windowBorderWidth + kDragToResizeAreaPadding.top
-      : 0;
+      : isOhosDesktop
+          ? tabBarHeight
+          : 0;
   static double get bottomToEdge =>
       isDesktop ? windowBorderWidth + kDragToResizeAreaPadding.bottom : 0;
 
@@ -2395,7 +2397,7 @@ class CanvasModel with ChangeNotifier {
     // If minimized, w or h may be negative here.
     double w = size.width - leftToEdge - rightToEdge;
     double h = size.height - topToEdge - bottomToEdge;
-    if (isMobile) {
+    if (isMobile && !isOhosDesktop) {
       final trimSafeArea = isOhos && ohosMiniWindow.value;
       // Account for horizontal safe area insets on both orientations.
       if (!trimSafeArea) {
@@ -2425,6 +2427,10 @@ class CanvasModel with ChangeNotifier {
         //   https://github.com/user-attachments/assets/95f047f2-7f47-4a36-8113-5023989a0c81
         h = h - mediaData.padding.top;
       }
+    } else if (isOhosDesktop) {
+      // A tablet in PC/freeform mode uses the desktop remote page (no SafeArea),
+      // so only the soft-keyboard inset reduces the canvas height below tabBarHeight.
+      h = h - mediaData.viewInsets.bottom;
     }
     return Size(w < 0 ? 0 : w, h < 0 ? 0 : h);
   }
@@ -2538,7 +2544,7 @@ class CanvasModel with ChangeNotifier {
     if (notify) {
       notifyListeners();
     }
-    if (!isMobile && refreshMousePos) {
+    if ((!isMobile || isOhosDesktop) && refreshMousePos) {
       parent.target?.inputModel.refreshMousePos();
     }
     tryUpdateScrollStyle(Duration.zero, style);
@@ -2547,7 +2553,7 @@ class CanvasModel with ChangeNotifier {
   _resetCanvasOffset(int displayWidth, int displayHeight) {
     _x = (size.width - displayWidth * _scale) / 2;
     _y = (size.height - displayHeight * _scale) / 2;
-    if (isMobile) {
+    if (isMobile && !isOhosDesktop) {
       _moveToCenterCursor();
     }
   }

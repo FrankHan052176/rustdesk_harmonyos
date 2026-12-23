@@ -633,11 +633,20 @@ class _RelativeMouseModeHint extends StatelessWidget {
 /// peer name, the connection state and the window controls all come from [DesktopTab],
 /// which already routes its window operations through the HarmonyOS platform channel.
 class OhosSessionTabPage extends StatefulWidget {
-  const OhosSessionTabPage({Key? key, required this.id, required this.page})
-      : super(key: key);
+  const OhosSessionTabPage({
+    Key? key,
+    required this.id,
+    required this.page,
+    this.tabType = DesktopTabType.remoteScreen,
+    this.selectedIcon = Icons.desktop_windows_sharp,
+    this.unselectedIcon = Icons.desktop_windows_outlined,
+  }) : super(key: key);
 
   final String id;
   final Widget page;
+  final DesktopTabType tabType;
+  final IconData selectedIcon;
+  final IconData unselectedIcon;
 
   @override
   State<OhosSessionTabPage> createState() => _OhosSessionTabPageState();
@@ -651,7 +660,7 @@ class _OhosSessionTabPageState extends State<OhosSessionTabPage> {
     super.initState();
     // A plain controller, not Get.put: when the session page shares a window with the home
     // page (a free-form tablet window) that page already owns one.
-    _tabController = DesktopTabController(tabType: DesktopTabType.remoteScreen);
+    _tabController = DesktopTabController(tabType: widget.tabType);
     // GetX state written during the first build trips Flutter's "setState() or
     // markNeedsBuild() called during build" assertion, so write it after the frame.
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -660,8 +669,8 @@ class _OhosSessionTabPageState extends State<OhosSessionTabPage> {
       _tabController.add(TabInfo(
         key: widget.id,
         label: widget.id,
-        selectedIcon: Icons.desktop_windows_sharp,
-        unselectedIcon: Icons.desktop_windows_outlined,
+        selectedIcon: widget.selectedIcon,
+        unselectedIcon: widget.unselectedIcon,
         page: widget.page,
       ));
     });

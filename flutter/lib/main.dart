@@ -251,6 +251,7 @@ class _OhosSessionLaunchPageState extends State<_OhosSessionLaunchPage> {
             isTerminal: payload['isTerminal'] == true,
             forceRelay: payload['forceRelay'] == true,
             password: payload['password'] as String?,
+            loginMethod: payload['loginMethod'] as String? ?? '',
             connToken: payload['connToken'] as String?,
             isSharedPassword: payload['isSharedPassword'] as bool?,
             openInCurrentWindow: true);

@@ -593,13 +593,14 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
         connToken: connToken);
   }
 
-  if (isDefaultConn && isDesktop) {
+  if (isDefaultConn && (isDesktop || isOhosDesktop)) {
     v.add(
       TTextMenu(
           child: Text(translate('Transfer file')),
           onPressed: () => connectWithToken(isFileTransfer: true)),
     );
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarViewCamera) != 'Y') {
+    if (isDesktop &&
+        bind.mainGetBuildinOption(key: kOptionHideToolbarViewCamera) != 'Y') {
       v.add(
         TTextMenu(
             child: Text(translate('View camera')),
@@ -613,7 +614,8 @@ List<TTextMenu> toolbarControls(BuildContext context, String id, FFI ffi) {
             onPressed: () => connectWithToken(isTerminal: true)),
       );
     }
-    if (bind.mainGetBuildinOption(key: kOptionHideToolbarTcpTunneling) != 'Y') {
+    if (isDesktop &&
+        bind.mainGetBuildinOption(key: kOptionHideToolbarTcpTunneling) != 'Y') {
       v.add(
         TTextMenu(
             child: Text(translate('TCP tunneling')),

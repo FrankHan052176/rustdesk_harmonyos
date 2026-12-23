@@ -31,6 +31,8 @@ const UNCONSUMED_SKIP: Duration = Duration::from_millis(300);
 struct FrameRaw {
     name: &'static str,
     buf: Vec<u8>,
+    width: usize,
+    height: usize,
     fresh: bool,
     last_update: Instant,
     last_taken: Instant,
@@ -43,6 +45,8 @@ impl FrameRaw {
         FrameRaw {
             name,
             buf: Vec::new(),
+            width: 0,
+            height: 0,
             fresh: false,
             last_update: Instant::now(),
             last_taken: Instant::now(),
@@ -54,37 +58,56 @@ impl FrameRaw {
     fn set_enable(&mut self, value: bool) {
         self.enable = value;
         self.fresh = false;
+        self.width = 0;
+        self.height = 0;
         self.buf.clear();
     }
 
-    fn update(&mut self, data: &[u8]) {
+    fn update(&mut self, data: &[u8], width: usize, height: usize) {
         if self.enable.not() || self.last_taken.elapsed() > UNCONSUMED_SKIP {
             return;
         }
         self.buf.clear();
         self.buf.extend_from_slice(data);
+        self.width = width;
+        self.height = height;
         self.fresh = true;
         self.last_update = Instant::now();
     }
 
-    fn take<'a>(&mut self, dst: &mut Vec<u8>, last: &mut Vec<u8>) -> Option<()> {
+    fn take_checked(
+        &mut self,
+        dst: &mut Vec<u8>,
+        last: &mut Vec<u8>,
+        expected_width: usize,
+        expected_height: usize,
+    ) -> Result<Option<()>, (usize, usize)> {
         self.last_taken = Instant::now();
         if self.enable.not() || !self.fresh {
-            return None;
+            return Ok(None);
         }
         if self.last_update.elapsed() > self.timeout {
             log::trace!("Failed to take {} raw,timeout!", self.name);
-            return None;
+            return Ok(None);
+        }
+        if expected_width > 0
+            && expected_height > 0
+            && self.width > 0
+            && self.height > 0
+            && (self.width != expected_width || self.height != expected_height)
+        {
+            // Keep `fresh` set so the rebuilt capturer consumes this rotated frame next.
+            return Err((self.width, self.height));
         }
         self.fresh = false;
         if last.len() == self.buf.len()
             && crate::would_block_if_equal(last, &self.buf).is_err()
         {
-            return None;
+            return Ok(None);
         }
         dst.resize(self.buf.len(), 0);
         dst.copy_from_slice(&self.buf);
-        Some(())
+        Ok(Some(()))
     }
 }
 
@@ -169,7 +192,13 @@ pub fn set_audio_raw_enable(enable: bool) {
 /// Push a frame from the AVScreenCapture buffer-available callback. The
 /// callback copies synchronously; the source buffer is invalid afterwards.
 pub fn push_video_frame(data: &[u8]) {
-    VIDEO_RAW.lock().unwrap().update(data);
+    VIDEO_RAW.lock().unwrap().update(data, 0, 0);
+}
+
+/// Push a frame tagged with its actual logical dimensions so a capturer built
+/// for a previous orientation never encodes a mismatched-dimension buffer.
+pub fn push_video_frame_with_size(data: &[u8], width: usize, height: usize) {
+    VIDEO_RAW.lock().unwrap().update(data, width, height);
 }
 
 /// Push an audio frame (PCM s16le, 48 kHz, channels per capture config) from
@@ -184,7 +213,19 @@ pub fn push_audio_frame(data: &[u8], mic: bool) {
 }
 
 pub fn get_video_raw(dst: &mut Vec<u8>, last: &mut Vec<u8>) -> Option<()> {
-    VIDEO_RAW.lock().ok()?.take(dst, last)
+    VIDEO_RAW.lock().ok()?.take_checked(dst, last, 0, 0).ok()?
+}
+
+pub fn get_video_raw_checked(
+    dst: &mut Vec<u8>,
+    last: &mut Vec<u8>,
+    expected_width: usize,
+    expected_height: usize,
+) -> Result<Option<()>, (usize, usize)> {
+    match VIDEO_RAW.lock() {
+        Ok(mut guard) => guard.take_checked(dst, last, expected_width, expected_height),
+        Err(_) => Ok(None),
+    }
 }
 
 /// Same as android's single audio channel, except the consumer names the

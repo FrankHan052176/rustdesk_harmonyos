@@ -101,4 +101,52 @@ void main() {
       expect(next.scale, closeTo(newFit * 2.0, 1e-6));
     });
   });
+
+  group('shouldRescaleOhosViewport', () {
+    test('defers full-screen orientation changes to updateViewStyle', () {
+      expect(
+        shouldRescaleOhosViewport(
+          oldWidth: 412,
+          oldHeight: 915,
+          newWidth: 915,
+          newHeight: 412,
+          miniWindow: false,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldRescaleOhosViewport(
+          oldWidth: 1200,
+          oldHeight: 800,
+          newWidth: 800,
+          newHeight: 1200,
+          miniWindow: false,
+        ),
+        isFalse,
+      );
+    });
+
+    test('rescales mini-window transitions and same-orientation resizes', () {
+      expect(
+        shouldRescaleOhosViewport(
+          oldWidth: 915,
+          oldHeight: 412,
+          newWidth: 240,
+          newHeight: 480,
+          miniWindow: true,
+        ),
+        isTrue,
+      );
+      expect(
+        shouldRescaleOhosViewport(
+          oldWidth: 800,
+          oldHeight: 400,
+          newWidth: 600,
+          newHeight: 400,
+          miniWindow: false,
+        ),
+        isTrue,
+      );
+    });
+  });
 }

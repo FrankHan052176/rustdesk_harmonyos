@@ -2656,6 +2656,7 @@ connect(BuildContext context, String id,
           'isTerminal': isTerminal,
           'forceRelay': forceRelay,
           'password': password,
+          'loginMethod': loginMethod,
           'connToken': connToken,
           'isSharedPassword': isSharedPassword,
         }, '$appName - $id');
@@ -2669,25 +2670,54 @@ connect(BuildContext context, String id,
     // picture and its toolbar carries the real fullscreen act, which the mobile
     // floating buttons do not offer.
     final Widget page;
+    final DesktopTabType tabType;
+    final IconData selectedIcon;
+    final IconData unselectedIcon;
     if (isFileTransfer) {
       page = desktop_file_manager.FileManagerPage(
-          id: id, password: password, isSharedPassword: isSharedPassword);
+          id: id,
+          password: password,
+          loginMethod: loginMethod,
+          isSharedPassword: isSharedPassword,
+          connToken: connToken,
+          forceRelay: forceRelay);
+      tabType = DesktopTabType.fileTransfer;
+      selectedIcon = Icons.file_copy_sharp;
+      unselectedIcon = Icons.file_copy_outlined;
     } else if (isTerminal) {
-      page = TerminalPage(id: id, password: password, connToken: connToken,
-          isSharedPassword: isSharedPassword, forceRelay: forceRelay);
+      page = TerminalPage(
+          id: id,
+          password: password,
+          loginMethod: loginMethod,
+          connToken: connToken,
+          isSharedPassword: isSharedPassword,
+          forceRelay: forceRelay);
+      tabType = DesktopTabType.terminal;
+      selectedIcon = Icons.terminal;
+      unselectedIcon = Icons.terminal;
     } else {
       page = desktop_remote.RemotePage(
           key: ValueKey(id),
           id: id,
           toolbarState: ToolbarState(),
           password: password,
+          loginMethod: loginMethod,
           isSharedPassword: isSharedPassword,
           forceRelay: forceRelay);
+      tabType = DesktopTabType.remoteScreen;
+      selectedIcon = Icons.desktop_windows_sharp;
+      unselectedIcon = Icons.desktop_windows_outlined;
     }
     stateGlobal.isInMainPage = false;
     // The session window hides the native decoration, so it draws the same tab bar the
     // desktop platforms draw, window controls included.
-    final framed = OhosSessionTabPage(id: id, page: page);
+    final framed = OhosSessionTabPage(
+      id: id,
+      page: page,
+      tabType: tabType,
+      selectedIcon: selectedIcon,
+      unselectedIcon: unselectedIcon,
+    );
     await Navigator.of(context).push(PageRouteBuilder<void>(
       pageBuilder: (_, __, ___) => framed,
       transitionDuration: Duration.zero,
