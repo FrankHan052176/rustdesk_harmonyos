@@ -14,6 +14,7 @@ import '../../consts.dart';
 import '../../models/platform_model.dart';
 import '../../models/server_model.dart';
 import '../../utils/android_documents.dart';
+import '../../utils/ohos_files.dart';
 import 'home_page.dart';
 
 class ServerPage extends StatefulWidget implements PageShape {
@@ -582,6 +583,10 @@ class _PermissionCheckerState extends State<PermissionChecker> {
   static const _folderOptionIndent = 16.0;
 
   Future<void> _selectFolder() async {
+    if (isOhos) {
+      await OhosFiles.selectSharedFolderDialog(gFFI.dialogManager);
+      return;
+    }
     try {
       final workspace = await gFFI.dialogManager.show<bool>(
           (_, close, __) => CustomAlertDialog(
@@ -665,7 +670,7 @@ class _PermissionCheckerState extends State<PermissionChecker> {
             serverModel.toggleFile,
             enabled: !permissionChangeLocked,
           ),
-          if (isAndroid &&
+          if ((isAndroid || isOhos) &&
               !bind.isDisableSettings() &&
               !bind.isOutgoingOnly() &&
               bind.mainGetBuildinOption(key: kOptionHideSecuritySetting) != 'Y')

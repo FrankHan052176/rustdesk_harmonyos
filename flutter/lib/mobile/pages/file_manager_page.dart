@@ -14,6 +14,7 @@ import '../../common.dart';
 import '../../common/widgets/dialog.dart';
 import '../../consts.dart';
 import '../../utils/android_documents.dart';
+import '../../utils/ohos_files.dart';
 import '../../utils/ohos_session_window.dart';
 
 class FileManagerPage extends StatefulWidget {
@@ -415,8 +416,9 @@ class _FileManagerPageState extends State<FileManagerPage> {
                 tooltip: "",
                 icon: Icon(Icons.more_vert),
                 itemBuilder: (context) {
+                  final ohosLocal = isOhos && showLocal;
                   return [
-                    if (isAndroid && showLocal) ...[
+                    if ((isAndroid || isOhos) && showLocal) ...[
                       PopupMenuItem(
                         value: 'workspace',
                         child: Row(
@@ -428,6 +430,18 @@ class _FileManagerPageState extends State<FileManagerPage> {
                           ],
                         ),
                       ),
+                      if (ohosLocal)
+                        PopupMenuItem(
+                          value: 'download',
+                          child: Row(
+                            children: [
+                              Icon(Icons.download_outlined,
+                                  color: Theme.of(context).iconTheme.color),
+                              SizedBox(width: 5),
+                              Text(translate('Download')),
+                            ],
+                          ),
+                        ),
                       PopupMenuItem(
                         value: 'choose_folder',
                         child: Row(
@@ -452,7 +466,8 @@ class _FileManagerPageState extends State<FileManagerPage> {
                       ),
                       value: "refresh",
                     ),
-                    if (isAndroid && !AndroidDocuments.isPath(currentDir.path))
+                    if ((isAndroid && !AndroidDocuments.isPath(currentDir.path)) ||
+                        isOhos)
                       PopupMenuItem(
                         enabled: showLocal && currentDir.path.isNotEmpty,
                         value: "import",
@@ -465,7 +480,8 @@ class _FileManagerPageState extends State<FileManagerPage> {
                           ],
                         ),
                       ),
-                    if (isAndroid && !AndroidDocuments.isPath(currentDir.path))
+                    if ((isAndroid && !AndroidDocuments.isPath(currentDir.path)) ||
+                        isOhos)
                       PopupMenuItem(
                         enabled: showLocal && currentDir.path.isNotEmpty,
                         value: "import_folder",
@@ -478,7 +494,7 @@ class _FileManagerPageState extends State<FileManagerPage> {
                           ],
                         ),
                       ),
-                    if (isAndroid)
+                    if (isAndroid || isOhos)
                       PopupMenuItem(
                         enabled: showLocal && currentDir.path.isNotEmpty,
                         value: "export_logs",
@@ -533,16 +549,39 @@ class _FileManagerPageState extends State<FileManagerPage> {
                   ];
                 },
                 onSelected: (v) {
-                  if (v == 'workspace' || v == 'choose_folder') {
-                    _changeLocalStorage(workspace: v == 'workspace');
+                  if (v == 'workspace' ||
+                      v == 'download' ||
+                      v == 'choose_folder') {
+                    if (isOhos) {
+                      final target = v == 'workspace'
+                          ? OhosStorageTarget.workspace
+                          : v == 'download'
+                              ? OhosStorageTarget.download
+                              : OhosStorageTarget.other;
+                      OhosFiles.changeLocalStorage(model, target: target);
+                    } else {
+                      _changeLocalStorage(workspace: v == 'workspace');
+                    }
                   } else if (v == "refresh") {
                     currentFileController.refresh();
                   } else if (v == "import") {
-                    _importFiles();
+                    if (isOhos) {
+                      OhosFiles.importFiles(model, currentFileController);
+                    } else {
+                      _importFiles();
+                    }
                   } else if (v == "import_folder") {
-                    _importFolder();
+                    if (isOhos) {
+                      OhosFiles.importFolder(model, currentFileController);
+                    } else {
+                      _importFolder();
+                    }
                   } else if (v == "export_logs") {
-                    _exportLogs();
+                    if (isOhos) {
+                      OhosFiles.exportLogs();
+                    } else {
+                      _exportLogs();
+                    }
                   } else if (v == "select") {
                     model.localController.selectedItems.clear();
                     model.remoteController.selectedItems.clear();
@@ -640,8 +679,8 @@ class _FileManagerPageState extends State<FileManagerPage> {
                 setState(() {});
               },
               actions: [
-                if (isAndroid &&
-                    !AndroidDocuments.isPath(currentDir.path) &&
+                if (((isAndroid && !AndroidDocuments.isPath(currentDir.path)) ||
+                        isOhos) &&
                     selectedItems?.isLocal == true &&
                     selectedItems?.items.isNotEmpty == true) ...[
                   if (selectedItems!.items.length == 1 &&
@@ -649,14 +688,17 @@ class _FileManagerPageState extends State<FileManagerPage> {
                     IconButton(
                       tooltip: translate("Save as"),
                       icon: Icon(Icons.save_alt),
-                      onPressed: () =>
-                          _exportFile(selectedItems!.items.single),
+                      onPressed: () => isOhos
+                          ? OhosFiles.exportFile(selectedItems!.items.single)
+                          : _exportFile(selectedItems!.items.single),
                     )
                   else
                     IconButton(
                       tooltip: translate("Export"),
                       icon: Icon(Icons.drive_folder_upload),
-                      onPressed: () => _exportItems(selectedItems!),
+                      onPressed: () => isOhos
+                          ? OhosFiles.exportItems(selectedItems!)
+                          : _exportItems(selectedItems!),
                     ),
                 ],
                 IconButton(

@@ -27,6 +27,41 @@ use hbb_common::{
 
 static NEXT_JOB_ID: AtomicI32 = AtomicI32::new(1);
 
+#[cfg(any(target_env = "ohos", test))]
+static OHOS_HOME_DIR: std::sync::RwLock<Option<String>> = std::sync::RwLock::new(None);
+
+#[cfg(any(target_env = "ohos", test))]
+pub fn set_ohos_home_dir(path: &str) -> ResultType<()> {
+    let trimmed = path.trim();
+    if trimmed.is_empty() {
+        *OHOS_HOME_DIR.write().unwrap() = None;
+        return Ok(());
+    }
+    let candidate = Path::new(trimmed);
+    if !candidate.is_absolute()
+        || candidate
+            .components()
+            .any(|c| c == std::path::Component::ParentDir)
+    {
+        bail!("Invalid OHOS file-transfer root path");
+    }
+    if !candidate.is_dir() {
+        bail!("OHOS file-transfer root directory does not exist");
+    }
+    *OHOS_HOME_DIR.write().unwrap() = Some(trimmed.to_owned());
+    Ok(())
+}
+
+#[cfg(any(target_env = "ohos", test))]
+fn ohos_home_dir() -> Option<String> {
+    let path = OHOS_HOME_DIR.read().unwrap().clone()?;
+    if Path::new(&path).is_dir() {
+        Some(path)
+    } else {
+        None
+    }
+}
+
 #[cfg(any(target_os = "android", test))]
 pub mod android;
 
@@ -167,6 +202,10 @@ pub fn get_home_as_string() -> String {
             log::trace!("Unable to load the selected document location: {}", error);
             return android::ROOT.trim_end_matches('/').to_owned();
         }
+    }
+    #[cfg(target_env = "ohos")]
+    if let Some(path) = ohos_home_dir() {
+        return path;
     }
     get_string(&Config::get_home())
 }
@@ -1943,5 +1982,22 @@ mod tests {
         // Cameras and phones name their photos IMG_0001.JPG.
         assert!(is_compressed_file("IMG_0001.JPG"));
         assert!(is_compressed_file("Backup.ZIP"));
+    }
+
+    #[test]
+    fn ohos_home_dir_validates_and_resets() {
+        let tmp_root = TestTempDir::new("rustdesk_ohos_home");
+        std::fs::create_dir_all(&tmp_root.path).expect("create temp dir");
+        let dir_str = tmp_root.path.to_string_lossy().to_string();
+
+        assert!(set_ohos_home_dir("relative/path").is_err());
+        assert!(set_ohos_home_dir(&format!("{}/..", dir_str)).is_err());
+        assert!(set_ohos_home_dir(&format!("{}/missing", dir_str)).is_err());
+
+        set_ohos_home_dir(&dir_str).expect("existing absolute dir should be accepted");
+        assert_eq!(ohos_home_dir().as_deref(), Some(dir_str.as_str()));
+
+        set_ohos_home_dir("").expect("empty string should clear override");
+        assert_eq!(ohos_home_dir(), None);
     }
 }

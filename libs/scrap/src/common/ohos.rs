@@ -29,14 +29,40 @@ impl Capturer {
 
 impl crate::TraitCapturer for Capturer {
     fn frame<'a>(&'a mut self, _timeout: Duration) -> io::Result<Frame<'a>> {
-        if ffi::get_video_raw(&mut self.rgba, &mut self.saved_raw_data).is_some() {
-            Ok(Frame::PixelBuffer(PixelBuffer::new(
-                &self.rgba,
-                self.width(),
-                self.height(),
-            )))
-        } else {
-            return Err(io::ErrorKind::WouldBlock.into());
+        let (live_w, live_h) = screencap::screen_size();
+        if live_w > 0
+            && live_h > 0
+            && (live_w as usize != self.width() || live_h as usize != self.height())
+        {
+            return Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "display size changed",
+            ));
+        }
+        match ffi::get_video_raw_checked(
+            &mut self.rgba,
+            &mut self.saved_raw_data,
+            self.width(),
+            self.height(),
+        ) {
+            Ok(Some(())) => {
+                if self.height() == 0 || self.rgba.len() != self.width() * self.height() * 4 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::Interrupted,
+                        "display size changed",
+                    ));
+                }
+                Ok(Frame::PixelBuffer(PixelBuffer::new(
+                    &self.rgba,
+                    self.width(),
+                    self.height(),
+                )))
+            }
+            Ok(None) => Err(io::ErrorKind::WouldBlock.into()),
+            Err(_) => Err(io::Error::new(
+                io::ErrorKind::Interrupted,
+                "display size changed",
+            )),
         }
     }
 }

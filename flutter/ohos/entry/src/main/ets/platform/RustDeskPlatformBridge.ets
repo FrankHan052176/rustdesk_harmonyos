@@ -4,7 +4,6 @@ import { deviceInfo } from '@kit.BasicServicesKit';
 import { backgroundTaskManager } from '@kit.BackgroundTasksKit';
 import { i18n } from '@kit.LocalizationKit';
 import { display, window } from '@kit.ArkUI';
-import { fileIo, fileUri, picker } from '@kit.CoreFileKit';
 import {
   AbilityAware,
   AbilityPluginBinding,
@@ -15,6 +14,7 @@ import {
   MethodChannel,
   MethodResult,
 } from '@ohos/flutter_ohos';
+import { RustDeskFileTransfer } from './RustDeskFileTransfer';
 import { RustDeskSessionLaunch, RustDeskSessionWindows } from './RustDeskSessionWindows';
 import { disableImePreviewText, RustDeskKeyboardVisibility } from './RustDeskSoftKeyboard';
 import { RustDeskVideoTextures } from './RustDeskVideoTexture';
@@ -28,6 +28,7 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
   /// until an engine attaches and again once it detached.
   private videoTextures: RustDeskVideoTextures | null = null;
   private keyboardVisibility: RustDeskKeyboardVisibility | null = null;
+  private readonly fileTransfer: RustDeskFileTransfer = new RustDeskFileTransfer();
   private abilityContext: common.UIAbilityContext | null = null;
   private continuousTaskId: number | null = null;
   private continuousTaskStart: Promise<void> | null = null;
@@ -40,6 +41,40 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
   private launchDelivered: boolean = false;
   private closingSelf: boolean = false;
   private focusWindow: window.Window | null = null;
+  private displayObserved: boolean = false;
+  private lastDisplayWidth: number = 0;
+  private lastDisplayHeight: number = 0;
+  private lastDisplayRotation: number = -1;
+  private readonly onDisplayChange = (_displayId: number): void => {
+    try {
+      const info = display.getDefaultDisplaySync();
+      if (info.width === this.lastDisplayWidth &&
+        info.height === this.lastDisplayHeight &&
+        info.rotation === this.lastDisplayRotation) {
+        return;
+      }
+      this.lastDisplayWidth = info.width;
+      this.lastDisplayHeight = info.height;
+      this.lastDisplayRotation = info.rotation;
+      const payload = new Map<string, Object>();
+      payload.set('width', info.width);
+      payload.set('height', info.height);
+      payload.set('rotation', info.rotation);
+      this.channel?.invokeMethod('onDisplayChange', payload);
+      if (this.abilityContext !== null) {
+        const mainWindow = this.abilityContext.windowStage.getMainWindowSync();
+        this.syncWindowCaption(mainWindow);
+        if (this.usesCustomDesktopTitleBar(mainWindow)) {
+          this.scheduleCaptionRetry(mainWindow);
+        }
+        if (this.immersiveRequested) {
+          this.setSystemBarsVisible(mainWindow, false);
+        }
+      }
+    } catch (error) {
+      console.error(`RustDesk display change handling failed: ${this.errorMessage(error as Object)}`);
+    }
+  };
   private readonly onWindowEvent = (event: window.WindowEventType): void => {
     if (event === window.WindowEventType.WINDOW_ACTIVE) {
       this.channel?.invokeMethod('onWindowFocus', true);
@@ -90,23 +125,12 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
     return 'RustDeskPlatformBridge';
   }
 
-  private async getDownloadDirectory(): Promise<string> {
+  private requireAbilityContext(): common.UIAbilityContext {
     const context = this.abilityContext;
     if (context === null) {
       throw new Error('HarmonyOS UIAbility context is unavailable');
     }
-    const options = new picker.DocumentSaveOptions();
-    options.pickerMode = picker.DocumentPickerMode.DOWNLOAD;
-    const uris = await new picker.DocumentViewPicker(context).save(options);
-    if (uris.length === 0) {
-      throw new Error('Application Download directory was not granted');
-    }
-    const path = new fileUri.FileUri(uris[0]).path;
-    if (path.trim().length === 0) {
-      throw new Error('Application Download directory has no filesystem path');
-    }
-    fileIo.listFileSync(path);
-    return path;
+    return context;
   }
 
   onAttachedToEngine(binding: FlutterPluginBinding): void {
@@ -121,6 +145,7 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
   }
 
   onDetachedFromEngine(binding: FlutterPluginBinding): void {
+    this.stopObservingDisplayChange();
     this.stopObservingWindowFocus();
     this.landscapeMultiWindowEnabled = false;
     this.windowDecorHidden = false;
@@ -183,11 +208,85 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
           result.success(this.abilityContext?.filesDir ?? this.context?.filesDir ?? '');
           return;
         case 'getDownloadDirectory':
-          this.getDownloadDirectory()
+          Promise.resolve()
+            .then(() => this.fileTransfer.getDownloadDirectory(this.requireAbilityContext()))
             .then((path: string) => result.success(path))
             .catch((error: Error) =>
               result.error('OHOS_DOWNLOAD_DIRECTORY_ERROR', this.errorMessage(error), null));
           return;
+        case 'pickFolder':
+          Promise.resolve()
+            .then(() => this.fileTransfer.pickFolder(this.requireAbilityContext()))
+            .then((picked: Map<string, Object> | null) => result.success(picked))
+            .catch((error: Error) =>
+              result.error('OHOS_FILE_PICKER_ERROR', this.errorMessage(error), null));
+          return;
+        case 'pickImportFiles':
+          Promise.resolve()
+            .then(() => this.fileTransfer.pickImportFiles(this.requireAbilityContext()))
+            .then((items: Array<Map<string, Object>>) => result.success(items))
+            .catch((error: Error) =>
+              result.error('OHOS_FILE_PICKER_ERROR', this.errorMessage(error), null));
+          return;
+        case 'importFile': {
+          const uri = (call.argument('uri') as string | null) ?? '';
+          const destPath = (call.argument('path') as string | null) ?? '';
+          const overwrite = (call.argument('overwrite') as boolean | null) ?? false;
+          Promise.resolve()
+            .then(() => this.fileTransfer.importFile(
+              this.requireAbilityContext(), uri, destPath, overwrite))
+            .then((ok: boolean) => result.success(ok))
+            .catch((error: Error) =>
+              result.error('OHOS_FILE_IMPORT_ERROR', this.errorMessage(error), null));
+          return;
+        }
+        case 'pickImportDirectory':
+          Promise.resolve()
+            .then(() => this.fileTransfer.pickImportDirectory(this.requireAbilityContext()))
+            .then((picked: Map<string, Object> | null) => result.success(picked))
+            .catch((error: Error) =>
+              result.error('OHOS_FILE_PICKER_ERROR', this.errorMessage(error), null));
+          return;
+        case 'importDirectory': {
+          const uri = (call.argument('uri') as string | null) ?? '';
+          const destPath = (call.argument('path') as string | null) ?? '';
+          const overwrite = (call.argument('overwrite') as boolean | null) ?? false;
+          Promise.resolve()
+            .then(() => this.fileTransfer.importDirectory(
+              this.requireAbilityContext(), uri, destPath, overwrite))
+            .then((ok: boolean) => result.success(ok))
+            .catch((error: Error) =>
+              result.error('OHOS_FILE_IMPORT_ERROR', this.errorMessage(error), null));
+          return;
+        }
+        case 'exportFile': {
+          const srcPath = (call.argument('path') as string | null) ?? '';
+          Promise.resolve()
+            .then(() => this.fileTransfer.exportFile(this.requireAbilityContext(), srcPath))
+            .then((ok: boolean) => result.success(ok))
+            .catch((error: Error) =>
+              result.error('OHOS_FILE_EXPORT_ERROR', this.errorMessage(error), null));
+          return;
+        }
+        case 'exportFiles': {
+          const rawArg = call.argument('paths') as Object | null;
+          const rawPaths: Array<string> = [];
+          if (Array.isArray(rawArg)) {
+            for (const item of rawArg as Array<Object>) {
+              if (typeof item === 'string') {
+                rawPaths.push(item as string);
+              }
+            }
+          }
+          const archiveName = (call.argument('archiveName') as string | null) ?? '';
+          Promise.resolve()
+            .then(() => this.fileTransfer.exportFiles(
+              this.requireAbilityContext(), rawPaths, archiveName))
+            .then((summary: Map<string, Object>) => result.success(summary))
+            .catch((error: Error) =>
+              result.error('OHOS_FILE_EXPORT_ERROR', this.errorMessage(error), null));
+          return;
+        }
         case 'getDeviceType':
           result.success(deviceInfo.deviceType);
           return;
@@ -222,8 +321,8 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
                   try {
                     const displayInfo = display.getDefaultDisplaySync();
                     const density = displayInfo.densityPixels || 1;
-                    const wPx = Math.round(this.sessionWindowWidth * density);
-                    const hPx = Math.round(this.sessionWindowHeight * density);
+                    const wPx = Math.min(Math.round(this.sessionWindowWidth * density), displayInfo.width);
+                    const hPx = Math.min(Math.round(this.sessionWindowHeight * density), displayInfo.height);
                     await mainWindow.resize(wPx, hPx);
                     if (this.sessionWindowAlign === 'topRight') {
                       const marginPx = Math.round(24 * density);
@@ -263,6 +362,7 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
           this.withMainWindow(result, async (mainWindow: window.Window): Promise<Object | null> => {
             this.observeWindowMode(mainWindow);
             this.observeWindowFocus(mainWindow);
+            this.observeDisplayChange();
             return this.windowModePayload(mainWindow);
           });
           return;
@@ -284,8 +384,8 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
             if (reqWidth > 0 && reqHeight > 0) {
               const displayInfo = display.getDefaultDisplaySync();
               const density = displayInfo.densityPixels || 1;
-              const wPx = Math.round(reqWidth * density);
-              const hPx = Math.round(reqHeight * density);
+              const wPx = Math.min(Math.round(reqWidth * density), displayInfo.width);
+              const hPx = Math.min(Math.round(reqHeight * density), displayInfo.height);
               await mainWindow.resize(wPx, hPx);
               if (align === 'topRight') {
                 const marginPx = Math.round(24 * density);
@@ -802,6 +902,34 @@ export default class RustDeskPlatformBridge implements FlutterPlugin, MethodCall
       });
     } catch (error) {
       console.error(`RustDesk free window mode listener failed: ${String(error)}`);
+    }
+  }
+
+  private observeDisplayChange(): void {
+    if (this.displayObserved) {
+      return;
+    }
+    try {
+      const info = display.getDefaultDisplaySync();
+      this.lastDisplayWidth = info.width;
+      this.lastDisplayHeight = info.height;
+      this.lastDisplayRotation = info.rotation;
+      display.on('change', this.onDisplayChange);
+      this.displayObserved = true;
+    } catch (error) {
+      console.error(`RustDesk display change listener failed: ${this.errorMessage(error as Object)}`);
+    }
+  }
+
+  private stopObservingDisplayChange(): void {
+    if (!this.displayObserved) {
+      return;
+    }
+    this.displayObserved = false;
+    try {
+      display.off('change', this.onDisplayChange);
+    } catch (error) {
+      console.error(`RustDesk display change cleanup failed: ${this.errorMessage(error as Object)}`);
     }
   }
 

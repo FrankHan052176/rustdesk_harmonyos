@@ -1378,6 +1378,11 @@ fn handle_one_frame(
 pub fn refresh() {
     #[cfg(target_os = "android")]
     Display::refresh_size();
+    #[cfg(target_env = "ohos")]
+    {
+        Display::refresh_size();
+        crate::display_service::check_displays_changed().ok();
+    }
 }
 
 #[cfg(windows)]

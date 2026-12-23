@@ -43,10 +43,18 @@ typedef _OhosCaptureStopC = Int32 Function();
 typedef _OhosCaptureStopDart = int Function();
 typedef _OhosCaptureRunningC = Int32 Function();
 typedef _OhosCaptureRunningDart = int Function();
+typedef _OhosCaptureDisplayChangeC = Int32 Function(Int32, Int32);
+typedef _OhosCaptureDisplayChangeDart = int Function(int, int);
 typedef _OhosHostInputStatusC = Int32 Function();
 typedef _OhosHostInputStatusDart = int Function();
 typedef _OhosSetHostInputPermissionC = Int32 Function(Int32);
 typedef _OhosSetHostInputPermissionDart = int Function(int);
+typedef _OhosSetFileTransferHomeC = Int32 Function(Pointer<Utf8>);
+typedef _OhosSetFileTransferHomeDart = int Function(Pointer<Utf8>);
+typedef _OhosGetLogDirC = Pointer<Utf8> Function();
+typedef _OhosGetLogDirDart = Pointer<Utf8> Function();
+typedef _OhosFreeStringC = Void Function(Pointer<Utf8>);
+typedef _OhosFreeStringDart = void Function(Pointer<Utf8>);
 
 /// `ohos_flutter_host_input_status` reports this once the OS granted injection.
 const int ohosHostInputAuthorized = 2;
@@ -101,8 +109,12 @@ class PlatformFFI {
   late final _OhosCaptureStartDart _ohosCaptureStart;
   late final _OhosCaptureStopDart _ohosCaptureStop;
   late final _OhosCaptureRunningDart _ohosCaptureRunning;
+  _OhosCaptureDisplayChangeDart? _ohosCaptureOnDisplayChange;
   _OhosHostInputStatusDart? _ohosHostInputStatus;
   _OhosSetHostInputPermissionDart? _ohosSetHostInputPermission;
+  _OhosSetFileTransferHomeDart? _ohosSetFileTransferHome;
+  _OhosGetLogDirDart? _ohosGetLogDir;
+  _OhosFreeStringDart? _ohosFreeString;
   bool _ohosCustomScreenRecordingGranted = false;
   bool _ohosControlDeviceGranted = false;
   bool _ohosHostInputAuthorized = false;
@@ -253,6 +265,13 @@ class PlatformFFI {
         _ohosCaptureRunning = dylib.lookupFunction<_OhosCaptureRunningC,
             _OhosCaptureRunningDart>("ohos_capture_running");
         try {
+          _ohosCaptureOnDisplayChange = dylib.lookupFunction<
+                  _OhosCaptureDisplayChangeC, _OhosCaptureDisplayChangeDart>(
+              "ohos_capture_on_display_change");
+        } on ArgumentError {
+          _ohosCaptureOnDisplayChange = null;
+        }
+        try {
           _ohosHostInputStatus = dylib.lookupFunction<_OhosHostInputStatusC,
               _OhosHostInputStatusDart>("ohos_flutter_host_input_status");
         } on ArgumentError {
@@ -266,6 +285,22 @@ class PlatformFFI {
               "ohos_flutter_set_host_input_permission");
         } on ArgumentError {
           _ohosSetHostInputPermission = null;
+        }
+        try {
+          _ohosSetFileTransferHome = dylib.lookupFunction<
+                  _OhosSetFileTransferHomeC, _OhosSetFileTransferHomeDart>(
+              "ohos_flutter_set_file_transfer_home");
+        } on ArgumentError {
+          _ohosSetFileTransferHome = null;
+        }
+        try {
+          _ohosGetLogDir = dylib.lookupFunction<_OhosGetLogDirC,
+              _OhosGetLogDirDart>("ohos_flutter_get_log_dir");
+          _ohosFreeString = dylib.lookupFunction<_OhosFreeStringC,
+              _OhosFreeStringDart>("ohos_free_string");
+        } on ArgumentError {
+          _ohosGetLogDir = null;
+          _ohosFreeString = null;
         }
       }
       try {
@@ -390,6 +425,7 @@ class PlatformFFI {
         customClientConfig: '',
       );
       if (isOhos) {
+        _restoreOhosSharedFileRoot();
         // Like the OpenHarmony app itself: register with the rendezvous server as
         // soon as the app opens, so this device's ID resolves before sharing.
         _ohosServerStart();
@@ -584,6 +620,139 @@ class PlatformFFI {
     return directory;
   }
 
+  Future<String> getOhosWorkspaceDirectory() async {
+    if (!isOhos) {
+      throw UnsupportedError('HarmonyOS workspace directory is unavailable');
+    }
+    if (_homeDir.isNotEmpty) {
+      await Directory(_homeDir).create(recursive: true);
+      return _homeDir;
+    }
+    return await _ffiBind.mainGetHomeDir();
+  }
+
+  String getOhosLogDirectory() {
+    if (!isOhos || _ohosGetLogDir == null || _ohosFreeString == null) {
+      return '';
+    }
+    final ptr = _ohosGetLogDir!();
+    if (ptr == nullptr) return '';
+    try {
+      return ptr.toDartString();
+    } finally {
+      _ohosFreeString!(ptr);
+    }
+  }
+
+  Future<Map<String, dynamic>?> pickOhosFolder() async {
+    if (!isOhos) return null;
+    final res =
+        await _toOhosChannel.invokeMapMethod<String, dynamic>('pickFolder');
+    return res == null || res.isEmpty ? null : res;
+  }
+
+  Future<List<Map<String, dynamic>>> pickOhosImportFiles() async {
+    if (!isOhos) return const [];
+    final raw =
+        await _toOhosChannel.invokeListMethod<dynamic>('pickImportFiles');
+    if (raw == null) return const [];
+    return raw
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+  }
+
+  Future<bool> importOhosFile({
+    required String uri,
+    required String path,
+    required bool overwrite,
+  }) async {
+    if (!isOhos) return false;
+    return await _toOhosChannel.invokeMethod<bool>('importFile', {
+          'uri': uri,
+          'path': path,
+          'overwrite': overwrite,
+        }) ??
+        false;
+  }
+
+  Future<Map<String, dynamic>?> pickOhosImportDirectory() async {
+    if (!isOhos) return null;
+    final res = await _toOhosChannel
+        .invokeMapMethod<String, dynamic>('pickImportDirectory');
+    return res == null || res.isEmpty ? null : res;
+  }
+
+  Future<bool> importOhosDirectory({
+    required String uri,
+    required String path,
+    required bool overwrite,
+  }) async {
+    if (!isOhos) return false;
+    return await _toOhosChannel.invokeMethod<bool>('importDirectory', {
+          'uri': uri,
+          'path': path,
+          'overwrite': overwrite,
+        }) ??
+        false;
+  }
+
+  Future<bool> exportOhosFile(String path) async {
+    if (!isOhos) return false;
+    return await _toOhosChannel
+            .invokeMethod<bool>('exportFile', {'path': path}) ??
+        false;
+  }
+
+  Future<Map<String, dynamic>> exportOhosFiles(
+    List<String> paths, {
+    String archiveName = '',
+  }) async {
+    if (!isOhos) return const {'exported': 0, 'failed': 0};
+    final res = await _toOhosChannel.invokeMapMethod<String, dynamic>(
+      'exportFiles',
+      {
+        'paths': paths,
+        if (archiveName.isNotEmpty) 'archiveName': archiveName,
+      },
+    );
+    return res ?? const {'exported': 0, 'failed': 0};
+  }
+
+  static const _kOhosSharedFileRootKey = 'ohos-shared-file-root';
+
+  bool _applyOhosSharedFileRootNative(String path) {
+    final setter = _ohosSetFileTransferHome;
+    if (setter == null) return false;
+    final ptr = path.toNativeUtf8();
+    try {
+      return setter(ptr) == 0;
+    } finally {
+      malloc.free(ptr);
+    }
+  }
+
+  void _restoreOhosSharedFileRoot() {
+    try {
+      final saved = _ffiBind.mainGetLocalOption(key: _kOhosSharedFileRootKey);
+      if (saved.isEmpty) return;
+      // Only re-apply a saved root that is currently readable without prompting.
+      Directory(saved).listSync();
+      _applyOhosSharedFileRootNative(saved);
+    } catch (_) {
+      _applyOhosSharedFileRootNative('');
+    }
+  }
+
+  Future<void> setOhosSharedFileRoot(String path) async {
+    if (!isOhos) return;
+    if (!_applyOhosSharedFileRootNative(path)) {
+      throw StateError('Unable to configure HarmonyOS file-transfer root');
+    }
+    await _ffiBind.mainSetLocalOption(
+        key: _kOhosSharedFileRootKey, value: path);
+  }
+
   /// Window lifecycle the platform bridge reports for the main or a session
   /// window.
   Future<bool> _handleOhosWindowCall(MethodCall call) async {
@@ -595,8 +764,20 @@ class PlatformFFI {
       case 'onWindowStatus':
         _applyOhosWindowStatus(call.arguments);
         return true;
+      case 'onDisplayChange':
+        _handleOhosDisplayChange(call.arguments);
+        return true;
       default:
         return false;
+    }
+  }
+
+  void _handleOhosDisplayChange(dynamic raw) {
+    if (!isOhos || !isOhosHostCaptureRunning || raw is! Map) return;
+    final width = (raw['width'] as num?)?.toInt() ?? 0;
+    final height = (raw['height'] as num?)?.toInt() ?? 0;
+    if (width > 0 && height > 0) {
+      _ohosCaptureOnDisplayChange?.call(width, height);
     }
   }
 

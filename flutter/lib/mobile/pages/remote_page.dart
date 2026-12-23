@@ -26,6 +26,7 @@ import '../../models/shortcut_model.dart';
 import '../../utils/image.dart';
 import '../../utils/ohos_ime.dart';
 import '../../utils/ohos_session_window.dart';
+import '../../utils/ohos_window_mode.dart';
 import '../widgets/dialog.dart';
 import '../widgets/custom_scale_widget.dart';
 
@@ -276,8 +277,21 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
       if (windowSize == null || windowSize == _lastOhosWindowSize) {
         return;
       }
+      final previousSize = _lastOhosWindowSize;
       _lastOhosWindowSize = windowSize;
-      gFFI.canvasModel.rescaleForViewportChange();
+      // Full-screen portrait/landscape rotation is handled by OrientationBuilder
+      // via `updateViewStyle()` to match upstream Android/iOS; only rescale in
+      // place for mini-window transitions and same-orientation resizes.
+      if (previousSize != null &&
+          shouldRescaleOhosViewport(
+            oldWidth: previousSize.width,
+            oldHeight: previousSize.height,
+            newWidth: windowSize.width,
+            newHeight: windowSize.height,
+            miniWindow: ohosMiniWindow.value,
+          )) {
+        gFFI.canvasModel.rescaleForViewportChange();
+      }
     });
   }
 
@@ -666,11 +680,11 @@ class _RemotePageState extends State<RemotePage> with WidgetsBindingObserver {
             if (isOhos && !mounted) return;
             gFFI.dialogManager.resetMobileActionsOverlay(ffi: gFFI);
             _currentOrientation = orientation;
-            if (isOhos) {
-              gFFI.canvasModel.rescaleForViewportChange();
-            } else {
-              gFFI.canvasModel.updateViewStyle();
+            if (isOhos && !ohosMiniWindow.value && !_showEdit) {
+              SystemChrome.setEnabledSystemUIMode(SystemUiMode.manual,
+                  overlays: []);
             }
+            gFFI.canvasModel.updateViewStyle();
           });
         }
         return Container(

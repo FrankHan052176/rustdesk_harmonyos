@@ -1363,6 +1363,10 @@ fn register_capture_state_hook() {
         }
         push_event("server_capture_state", &[("state", &state.to_string())]);
     })));
+    scrap::ohos::screencap::set_on_size_change(Some(Box::new(|width, height| {
+        crate::platform::ohos::set_display_size(width, height);
+        crate::server::video_service::refresh();
+    })));
 }
 
 /// Start the controlled-side server (rendezvous registration + direct/relay
@@ -1607,6 +1611,20 @@ pub extern "C" fn ohos_capture_running() -> c_int {
     }
 }
 
+/// Notify the capture stack that the default display dimensions changed (e.g.
+/// phone or tablet rotation in either mobile or PC mode).
+#[no_mangle]
+pub extern "C" fn ohos_capture_on_display_change(width: c_int, height: c_int) -> c_int {
+    if width <= 0 || height <= 0 {
+        return -1;
+    }
+    if scrap::ohos::screencap::on_display_change(width, height) {
+        crate::platform::ohos::set_display_size(width, height);
+        crate::server::video_service::refresh();
+    }
+    0
+}
+
 /// Reports whether this process can inject host input (2 = AUTHORIZED, 0 = UNAUTHORIZED).
 #[no_mangle]
 pub extern "C" fn ohos_flutter_host_input_status() -> c_int {
@@ -1618,4 +1636,22 @@ pub extern "C" fn ohos_flutter_host_input_status() -> c_int {
 pub extern "C" fn ohos_flutter_set_host_input_permission(granted: c_int) -> c_int {
     crate::platform::ohos::set_control_device_granted(granted != 0);
     crate::platform::ohos::host_input_status()
+}
+
+/// Sets the controlled-side file-transfer root directory (empty resets to `$HOME`).
+#[no_mangle]
+pub extern "C" fn ohos_flutter_set_file_transfer_home(path: *const c_char) -> c_int {
+    match base::fs::set_ohos_home_dir(cstr(path)) {
+        Ok(()) => 0,
+        Err(err) => {
+            log::warn!("ohos_flutter_set_file_transfer_home rejected: {err}");
+            -1
+        }
+    }
+}
+
+/// Returns the core's log directory path. Caller must free with `ohos_free_string`.
+#[no_mangle]
+pub extern "C" fn ohos_flutter_get_log_dir() -> *mut c_char {
+    new_cstring(Config::log_path().to_string_lossy().into_owned())
 }

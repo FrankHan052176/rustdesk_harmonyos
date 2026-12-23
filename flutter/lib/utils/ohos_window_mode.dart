@@ -20,6 +20,31 @@ import 'dart:math' as math;
   return (freeform: freeform, miniWindow: miniWindow);
 }
 
+/// Whether a HarmonyOS mobile viewport size change should preserve the current
+/// relative zoom via [rescaleCanvasForViewport] instead of deferring to
+/// upstream `updateViewStyle()` on full-screen orientation changes.
+bool shouldRescaleOhosViewport({
+  required double oldWidth,
+  required double oldHeight,
+  required double newWidth,
+  required double newHeight,
+  required bool miniWindow,
+}) {
+  if (oldWidth <= 0 ||
+      oldHeight <= 0 ||
+      newWidth <= 0 ||
+      newHeight <= 0 ||
+      (oldWidth == newWidth && oldHeight == newHeight)) {
+    return false;
+  }
+  if (miniWindow) {
+    return true;
+  }
+  final oldLandscape = oldWidth > oldHeight;
+  final newLandscape = newWidth > newHeight;
+  return oldLandscape == newLandscape;
+}
+
 /// Rescales and recenters a mobile remote canvas when the viewport changes
 /// (entering/leaving mini-window or rotating portrait/landscape) while keeping
 /// the user's relative zoom ratio and focal point.

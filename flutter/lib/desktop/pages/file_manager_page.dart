@@ -25,6 +25,8 @@ import '../../desktop/widgets/material_mod_popup_menu.dart' as mod_menu;
 import '../../common.dart';
 import '../../models/model.dart';
 import '../../models/platform_model.dart';
+import '../../utils/ohos_files.dart';
+import '../../utils/ohos_session_window.dart';
 import '../widgets/popup_menu.dart';
 
 /// status of location bar
@@ -125,12 +127,26 @@ class _FileManagerPageState extends State<FileManagerPage>
 
   @override
   void dispose() {
-    model.close().whenComplete(() {
-      _ffi.close();
+    if (isOhos) {
+      final closingModel = model.close();
+      final closingSession = _ffi.close();
       _ffi.dialogManager.dismissAll();
       WakelockManager.disable(_uniqueKey);
-      Get.delete<FFI>(tag: 'ft_${widget.id}');
-    });
+      final closing = Future.wait([closingModel, closingSession])
+          .whenComplete(() => Get.delete<FFI>(tag: 'ft_${widget.id}'));
+      OhosSessionWindow.trackDisposal(closing.then<void>((_) {}));
+      unawaited(closing.catchError((Object e, StackTrace stack) {
+        debugPrint('Failed to close desktop file transfer on OHOS: $e\n$stack');
+        return <void>[];
+      }));
+    } else {
+      model.close().whenComplete(() {
+        _ffi.close();
+        _ffi.dialogManager.dismissAll();
+        WakelockManager.disable(_uniqueKey);
+        Get.delete<FFI>(tag: 'ft_${widget.id}');
+      });
+    }
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -1039,7 +1055,59 @@ class _FileManagerViewState extends State<FileManagerView> {
               Text(translate("Unselect All"), style: style),
           proc: () => selectedItems.clear(),
           padding: kDesktopMenuPadding,
-          dismissOnClicked: true)
+          dismissOnClicked: true),
+      if (isOhos && isLocal) ...[
+        MenuEntryDivider(),
+        MenuEntryButton(
+            childBuilder: (style) =>
+                Text(translate('RustDesk storage'), style: style),
+            proc: () => OhosFiles.changeLocalStorage(_ffi.fileModel,
+                target: OhosStorageTarget.workspace),
+            padding: kDesktopMenuPadding,
+            dismissOnClicked: true),
+        MenuEntryButton(
+            childBuilder: (style) => Text(translate('Download'), style: style),
+            proc: () => OhosFiles.changeLocalStorage(_ffi.fileModel,
+                target: OhosStorageTarget.download),
+            padding: kDesktopMenuPadding,
+            dismissOnClicked: true),
+        MenuEntryButton(
+            childBuilder: (style) =>
+                Text('${translate('Other folders')}…', style: style),
+            proc: () => OhosFiles.changeLocalStorage(_ffi.fileModel,
+                target: OhosStorageTarget.other),
+            padding: kDesktopMenuPadding,
+            dismissOnClicked: true),
+        MenuEntryDivider(),
+        MenuEntryButton(
+            childBuilder: (style) => Text(translate('Add'), style: style),
+            proc: () => OhosFiles.importFiles(_ffi.fileModel, controller),
+            padding: kDesktopMenuPadding,
+            dismissOnClicked: true),
+        MenuEntryButton(
+            childBuilder: (style) =>
+                Text(translate('Import Folder'), style: style),
+            proc: () => OhosFiles.importFolder(_ffi.fileModel, controller),
+            padding: kDesktopMenuPadding,
+            dismissOnClicked: true),
+        if (SelectedItems.valid(selectedItems.items))
+          MenuEntryButton(
+              childBuilder: (style) => Text(
+                  translate(selectedItems.items.length == 1 &&
+                          selectedItems.items.single.isFile
+                      ? 'Save as'
+                      : 'Export'),
+                  style: style),
+              proc: () => OhosFiles.exportItems(selectedItems),
+              padding: kDesktopMenuPadding,
+              dismissOnClicked: true),
+        MenuEntryButton(
+            childBuilder: (style) =>
+                Text(translate('Export Logs'), style: style),
+            proc: () => OhosFiles.exportLogs(),
+            padding: kDesktopMenuPadding,
+            dismissOnClicked: true),
+      ],
     ];
 
     return Listener(
@@ -1657,16 +1725,25 @@ class _FileManagerViewState extends State<FileManagerView> {
                     final y = offset.dy + size.height + 1;
 
                     final isPeerWindows = controller.options.value.isWindows;
+                    final ohosLocalRoot = isOhos && isLocal;
                     final List<MenuEntryBase> menuItems = [
                       MenuEntryButton(
                           childBuilder: (TextStyle? style) => isPeerWindows
                               ? buildWindowsThisPC(context, style)
                               : Text(
-                                  '/',
+                                  ohosLocalRoot
+                                      ? (controller.homePath.isNotEmpty
+                                          ? controller.homePath
+                                          : '/')
+                                      : '/',
                                   style: style,
                                 ),
                           proc: () {
-                            controller.openDirectory('/');
+                            if (ohosLocalRoot) {
+                              controller.goToHomeDirectory();
+                            } else {
+                              controller.openDirectory('/');
+                            }
                           },
                           dismissOnClicked: true),
                       MenuEntryDivider()

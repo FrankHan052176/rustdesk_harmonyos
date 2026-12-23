@@ -13,6 +13,7 @@ import 'package:flutter_hbb/web/dummy.dart'
 
 import '../consts.dart';
 import '../utils/android_documents.dart';
+import '../utils/ohos_files.dart';
 import 'model.dart';
 import 'platform_model.dart';
 
@@ -385,12 +386,15 @@ class FileController {
   OverlayDialogManager? get dialogManager => rootState.target?.dialogManager;
 
   bool _isPathAllowed(String candidate) {
-    if (!isAndroid || !isLocal) return true;
-    if (AndroidDocuments.isPath(candidate)) return true;
-    if (homePath.isEmpty || candidate.isEmpty) return false;
-    final home = PathUtil.posixContext.normalize(homePath);
-    final target = PathUtil.posixContext.normalize(candidate);
-    return target == home || PathUtil.posixContext.isWithin(home, target);
+    if (!isLocal) return true;
+    if (isAndroid) {
+      if (AndroidDocuments.isPath(candidate)) return true;
+      return OhosFiles.isPathWithinRoot(homePath, candidate);
+    }
+    if (isOhos) {
+      return OhosFiles.isPathWithinRoot(homePath, candidate);
+    }
+    return true;
   }
 
   String get shortPath {
@@ -1393,7 +1397,7 @@ class JobController {
     }
 
     if (!isAutoStart) {
-      if (!(isDesktop || isWebDesktop)) {
+      if (!(isDesktop || isOhosDesktop || isWebDesktop)) {
         // Don't add to job table if not auto start on mobile.
         // Because mobile does not support job list view now.
         return;

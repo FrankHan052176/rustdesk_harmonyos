@@ -276,6 +276,41 @@ class PlatformFFI {
   Future<String> getOhosDownloadDirectory() async =>
       throw UnsupportedError('HarmonyOS Download directory is unavailable');
 
+  Future<String> getOhosWorkspaceDirectory() async =>
+      throw UnsupportedError('HarmonyOS workspace directory is unavailable');
+
+  String getOhosLogDirectory() => '';
+
+  Future<Map<String, dynamic>?> pickOhosFolder() async => null;
+
+  Future<List<Map<String, dynamic>>> pickOhosImportFiles() async => const [];
+
+  Future<bool> importOhosFile({
+    required String uri,
+    required String path,
+    required bool overwrite,
+  }) async =>
+      false;
+
+  Future<Map<String, dynamic>?> pickOhosImportDirectory() async => null;
+
+  Future<bool> importOhosDirectory({
+    required String uri,
+    required String path,
+    required bool overwrite,
+  }) async =>
+      false;
+
+  Future<bool> exportOhosFile(String path) async => false;
+
+  Future<Map<String, dynamic>> exportOhosFiles(
+    List<String> paths, {
+    String archiveName = '',
+  }) async =>
+      const {'exported': 0, 'failed': 0};
+
+  Future<void> setOhosSharedFileRoot(String path) async {}
+
   bool get isOhosHostCaptureRunning => false;
 
   bool get isOhosCustomScreenRecordingGranted => false;

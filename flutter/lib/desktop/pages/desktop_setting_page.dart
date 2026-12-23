@@ -27,6 +27,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common/widgets/dialog.dart';
 import '../../common/widgets/login.dart';
+import '../../utils/ohos_files.dart';
 
 const double _kTabWidth = 200;
 const double _kTabHeight = 42;
@@ -1299,6 +1300,21 @@ class _SafetyState extends State<_Safety> with AutomaticKeepAliveClientMixin {
             _OptionCheckBox(
                 context, 'Enable file transfer', kOptionEnableFileTransfer,
                 enabled: enabled, fakeValue: fakeValue),
+            if (isOhos && !bind.isDisableSettings() && !bind.isOutgoingOnly())
+              Padding(
+                padding: const EdgeInsets.only(left: _kContentHSubMargin),
+                child: Align(
+                  alignment: Alignment.centerLeft,
+                  child: TextButton.icon(
+                    onPressed: enabled
+                        ? () => OhosFiles.selectSharedFolderDialog(
+                            gFFI.dialogManager)
+                        : null,
+                    icon: const Icon(Icons.folder_open_outlined, size: 18),
+                    label: Text(translate('Change Path')),
+                  ),
+                ),
+              ),
             _OptionCheckBox(context, 'Enable audio', kOptionEnableAudio,
                 enabled: enabled, fakeValue: fakeValue),
             _OptionCheckBox(context, 'Enable camera', kOptionEnableCamera,

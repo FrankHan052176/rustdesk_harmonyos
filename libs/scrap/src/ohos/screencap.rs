@@ -203,6 +203,8 @@ type FnCreateCaptureStrategy =
     unsafe extern "C" fn() -> *mut OH_AVScreenCapture_CaptureStrategy;
 type FnStrategyForPickerPopUp =
     unsafe extern "C" fn(*mut OH_AVScreenCapture_CaptureStrategy, bool) -> c_int;
+type FnStrategyForCanvasFollowRotation =
+    unsafe extern "C" fn(*mut OH_AVScreenCapture_CaptureStrategy, bool) -> c_int;
 type FnSetCaptureStrategy = unsafe extern "C" fn(
     *mut OH_AVScreenCapture,
     *mut OH_AVScreenCapture_CaptureStrategy,
@@ -212,7 +214,8 @@ type FnReleaseCaptureStrategy =
 
 struct StrategyApi {
     create: FnCreateCaptureStrategy,
-    picker_popup: FnStrategyForPickerPopUp,
+    picker_popup: Option<FnStrategyForPickerPopUp>,
+    canvas_follow_rotation: Option<FnStrategyForCanvasFollowRotation>,
     set: FnSetCaptureStrategy,
     release: FnReleaseCaptureStrategy,
 }
@@ -236,11 +239,18 @@ fn strategy_api() -> Option<&'static StrategyApi> {
                             "OH_AVScreenCapture_CreateCaptureStrategy",
                         )
                         .ok()?,
-                    picker_popup: *lib
+                    picker_popup: lib
                         .symbol::<FnStrategyForPickerPopUp>(
                             "OH_AVScreenCapture_StrategyForPickerPopUp",
                         )
-                        .ok()?,
+                        .ok()
+                        .map(|sym| *sym),
+                    canvas_follow_rotation: lib
+                        .symbol::<FnStrategyForCanvasFollowRotation>(
+                            "OH_AVScreenCapture_StrategyForCanvasFollowRotation",
+                        )
+                        .ok()
+                        .map(|sym| *sym),
                     set: *lib
                         .symbol::<FnSetCaptureStrategy>("OH_AVScreenCapture_SetCaptureStrategy")
                         .ok()?,
@@ -257,29 +267,55 @@ fn strategy_api() -> Option<&'static StrategyApi> {
         .as_ref()
 }
 
-/// The app always captures the default display, so the source Picker is not
-/// needed; `false` also keeps the picker from replacing the privacy consent
-/// dialog. Returns false when the API is unavailable (older system).
-fn suppress_capture_picker(capture: *mut OH_AVScreenCapture) -> bool {
+/// Applies API-20 capture strategies when available:
+/// 1. Suppresses the source Picker because we always capture the default display.
+/// 2. Enables automatic virtual-display rotation follow so captured frames resize
+///    with screen orientation changes without manual `ResizeCanvas` calls.
+fn configure_capture_strategy(capture: *mut OH_AVScreenCapture) -> (bool, bool) {
     let Some(api) = strategy_api() else {
-        return false;
+        return (false, false);
     };
     unsafe {
         let strategy = (api.create)();
         if strategy.is_null() {
-            return false;
+            return (false, false);
         }
-        let mut rc = (api.picker_popup)(strategy, false);
-        if rc == AV_SCREEN_CAPTURE_ERR_OK {
-            rc = (api.set)(capture, strategy);
+        let mut picker_suppressed = false;
+        let mut follow_rotation = false;
+        if let Some(picker_popup) = api.picker_popup {
+            let rc = picker_popup(strategy, false);
+            if rc == AV_SCREEN_CAPTURE_ERR_OK {
+                picker_suppressed = true;
+            } else {
+                log::warn!("avscreen: StrategyForPickerPopUp failed: {rc}");
+            }
         }
+        if let Some(canvas_follow_rotation) = api.canvas_follow_rotation {
+            let rc = canvas_follow_rotation(strategy, true);
+            if rc == AV_SCREEN_CAPTURE_ERR_OK {
+                follow_rotation = true;
+            } else {
+                log::warn!("avscreen: StrategyForCanvasFollowRotation failed: {rc}");
+            }
+        }
+        let applied = if picker_suppressed || follow_rotation {
+            let rc = (api.set)(capture, strategy);
+            if rc != AV_SCREEN_CAPTURE_ERR_OK {
+                log::warn!("avscreen: SetCaptureStrategy failed: {rc}");
+                false
+            } else {
+                true
+            }
+        } else {
+            false
+        };
         (api.release)(strategy);
-        if rc != AV_SCREEN_CAPTURE_ERR_OK {
-            log::warn!("avscreen: SetCaptureStrategy failed: {rc}");
-            return false;
+        if applied {
+            (picker_suppressed, follow_rotation)
+        } else {
+            (false, false)
         }
     }
-    true
 }
 
 #[link(name = "native_avscreen_capture")]
@@ -372,6 +408,7 @@ extern "C" {
         buffer: *mut OH_AVBuffer,
         attr: *mut OH_AVCodecBufferAttr,
     ) -> c_int;
+    fn OH_AVBuffer_GetNativeBuffer(buffer: *mut OH_AVBuffer) -> *mut OH_NativeBuffer;
 }
 
 #[link(name = "native_buffer")]
@@ -379,6 +416,7 @@ extern "C" {
     fn OH_NativeBuffer_Map(buffer: *mut OH_NativeBuffer, virAddr: *mut *mut c_void) -> c_int;
     fn OH_NativeBuffer_Unmap(buffer: *mut OH_NativeBuffer) -> c_int;
     fn OH_NativeBuffer_GetConfig(buffer: *mut OH_NativeBuffer, config: *mut OH_NativeBuffer_Config);
+    fn OH_NativeBuffer_Unreference(buffer: *mut OH_NativeBuffer) -> c_int;
 }
 
 struct Capture {
@@ -392,7 +430,9 @@ unsafe impl Send for Capture {}
 lazy_static! {
     static ref CAPTURE: Mutex<Option<Capture>> = Mutex::new(None);
     static ref ON_STATE_CHANGE: Mutex<Option<Box<dyn Fn(c_int) + Send>>> = Mutex::new(None);
+    static ref ON_SIZE_CHANGE: Mutex<Option<Box<dyn Fn(i32, i32) + Send>>> = Mutex::new(None);
     static ref RUNNING: AtomicBool = AtomicBool::new(false);
+    static ref CANVAS_FOLLOW_ROTATION: AtomicBool = AtomicBool::new(false);
     static ref MIC_ENABLED: AtomicBool = AtomicBool::new(false);
     static ref VIDEO_READY: AtomicBool = AtomicBool::new(false);
     static ref AUDIO_INNER_READY: AtomicBool = AtomicBool::new(false);
@@ -407,10 +447,50 @@ pub fn set_on_state_change(f: Option<Box<dyn Fn(c_int) + Send>>) {
     *ON_STATE_CHANGE.lock().unwrap() = f;
 }
 
+/// Register a hook invoked when the captured frame dimensions change (for
+/// example after rotating a phone or tablet).
+pub fn set_on_size_change(f: Option<Box<dyn Fn(i32, i32) + Send>>) {
+    *ON_SIZE_CHANGE.lock().unwrap() = f;
+}
+
 fn notify_state(state: c_int) {
     if let Some(f) = ON_STATE_CHANGE.lock().unwrap().as_ref() {
         f(state);
     }
+}
+
+fn notify_size_change(width: i32, height: i32) {
+    if let Some(f) = ON_SIZE_CHANGE.lock().unwrap().as_ref() {
+        f(width, height);
+    }
+}
+
+fn update_capture_size(width: i32, height: i32) -> bool {
+    if width <= 0 || height <= 0 {
+        return false;
+    }
+    let changed = {
+        let mut guard = CAPTURE.lock().unwrap();
+        match guard.as_mut() {
+            Some(cap) if cap.width != width || cap.height != height => {
+                log::info!(
+                    "avscreen capture size changed: {}x{} -> {}x{}",
+                    cap.width,
+                    cap.height,
+                    width,
+                    height
+                );
+                cap.width = width;
+                cap.height = height;
+                true
+            }
+            _ => false,
+        }
+    };
+    if changed {
+        notify_size_change(width, height);
+    }
+    changed
 }
 
 /// Start screen capture at the given size (the ArkTS side passes the real
@@ -426,9 +506,10 @@ pub fn start(width: i32, height: i32) -> Result<(), String> {
         if capture.is_null() {
             return Err("OH_AVScreenCapture_Create failed".to_owned());
         }
+        let (picker_suppressed, follow_rotation) = configure_capture_strategy(capture);
+        CANVAS_FOLLOW_ROTATION.store(follow_rotation, Ordering::SeqCst);
         log::info!(
-            "avscreen capture picker suppressed: {}",
-            suppress_capture_picker(capture)
+            "avscreen strategy: picker_suppressed={picker_suppressed}, canvas_follow_rotation={follow_rotation}"
         );
         let err = OH_AVScreenCapture_SetCallback(
             capture,
@@ -489,6 +570,7 @@ pub fn start(width: i32, height: i32) -> Result<(), String> {
             OH_AVScreenCapture_Release(capture);
             return Err(format!("Init failed: {err}"));
         }
+        set_canvas_rotation(capture, true);
         show_cursor(capture, true);
         set_max_video_frame_rate(capture, 60);
         *guard = Some(Capture {
@@ -583,6 +665,34 @@ pub fn screen_size() -> (i32, i32) {
     }
 }
 
+/// Handles a HarmonyOS `display.on('change')` notification while capture runs.
+///
+/// On API 20+ with `StrategyForCanvasFollowRotation(true)` active, the system
+/// resizes the virtual display automatically and `on_buffer_available` detects
+/// the new `OH_NativeBuffer` dimensions on the first rotated frame. On earlier
+/// images without that strategy, this resizes the canvas explicitly.
+pub fn on_display_change(width: i32, height: i32) -> bool {
+    if width <= 0 || height <= 0 || !RUNNING.load(Ordering::SeqCst) {
+        return false;
+    }
+    if CANVAS_FOLLOW_ROTATION.load(Ordering::SeqCst) {
+        return false;
+    }
+    let resized = {
+        let guard = CAPTURE.lock().unwrap();
+        match guard.as_ref() {
+            Some(cap) if cap.width != width || cap.height != height => unsafe {
+                resize_canvas(cap.capture, width, height)
+            },
+            _ => false,
+        }
+    };
+    if resized {
+        update_capture_size(width, height);
+    }
+    resized
+}
+
 // The pump owns the capture handle: it collects video (blocking Acquire, each
 // frame at display rate) and audio (ready-flag driven), and after RUNNING goes
 // false it is the only place that calls StopScreenCapture / Release.
@@ -638,18 +748,12 @@ fn pump_loop() {
                             region.width, region.height
                         );
                     }
-                    {
-                        let mut guard = CAPTURE.lock().unwrap();
-                        if let Some(cap) = guard.as_mut() {
-                            cap.width = w;
-                            cap.height = h;
-                        }
-                    }
+                    update_capture_size(w, h);
                     let row_bytes = w as usize * 4;
                     let src = vir as *const u8;
                     if stride == row_bytes as i32 {
                         let slice = std::slice::from_raw_parts(src, row_bytes * h as usize);
-                        ffi::push_video_frame(slice);
+                        ffi::push_video_frame_with_size(slice, w as usize, h as usize);
                     } else {
                         // De-stride row by row into a packed buffer.
                         packed.clear();
@@ -658,7 +762,7 @@ fn pump_loop() {
                             let srow = src.add(row * stride as usize);
                             packed.extend_from_slice(std::slice::from_raw_parts(srow, row_bytes));
                         }
-                        ffi::push_video_frame(&packed);
+                        ffi::push_video_frame_with_size(&packed, w as usize, h as usize);
                     }
                 }
                 OH_NativeBuffer_Unmap(nb);
@@ -740,31 +844,57 @@ unsafe extern "C" fn on_buffer_available(
     match buffer_type {
         OH_SCREEN_CAPTURE_BUFFERTYPE_VIDEO => {
             VIDEO_SEEN.store(true, Ordering::SeqCst);
-            let (w, h) = {
+            let mut nb_w = 0i32;
+            let mut nb_h = 0i32;
+            let mut nb_stride = 0i32;
+            let nb = OH_AVBuffer_GetNativeBuffer(buffer);
+            if !nb.is_null() {
+                let mut cfg = OH_NativeBuffer_Config::default();
+                OH_NativeBuffer_GetConfig(nb, &mut cfg);
+                OH_NativeBuffer_Unreference(nb);
+                if cfg.width > 0 && cfg.height > 0 && cfg.stride >= cfg.width * 4 {
+                    nb_w = cfg.width;
+                    nb_h = cfg.height;
+                    nb_stride = cfg.stride;
+                }
+            }
+            let (w, h) = if nb_w > 0 && nb_h > 0 {
+                update_capture_size(nb_w, nb_h);
+                (nb_w, nb_h)
+            } else {
                 let guard = CAPTURE.lock().unwrap();
                 match guard.as_ref() {
                     Some(cap) => (cap.width, cap.height),
                     None => (0, 0),
                 }
             };
+            if w <= 0 || h <= 0 {
+                return;
+            }
             let expected = w as usize * h as usize * 4;
             let n = VIDEO_BUFS.fetch_add(1, Ordering::SeqCst);
             if n < 3 || n % 600 == 0 {
                 log::info!(
-                    "avscreen video buf #{n}: size={size} attr_ok={attr_ok} expected={expected}"
+                    "avscreen video buf #{n}: {w}x{h} nb_stride={nb_stride} size={size} attr_ok={attr_ok} expected={expected}"
                 );
             }
-            // The surface row stride is aligned up from the logical width
-            // (e.g. 1256 -> 1280); derive it from the buffer size and
-            // de-stride, else every row shears against the previous one.
+            // Prefer the exact OH_NativeBuffer row stride when available; fall
+            // back to deriving it from buffer size when OH_AVBuffer has no
+            // native buffer attached.
             let row_bytes = w as usize * 4;
-            let stride = if h > 0 && size % h as usize == 0 {
+            let stride = if nb_stride > 0 {
+                nb_stride as usize
+            } else if size % h as usize == 0 {
                 size / h as usize
             } else {
                 0
             };
             if stride == row_bytes && size >= expected {
-                ffi::push_video_frame(std::slice::from_raw_parts(addr, expected));
+                ffi::push_video_frame_with_size(
+                    std::slice::from_raw_parts(addr, expected),
+                    w as usize,
+                    h as usize,
+                );
             } else if stride > row_bytes && stride % 4 == 0 && stride * h as usize <= size {
                 let mut packed = VIDEO_PACKED.lock().unwrap();
                 packed.clear();
@@ -773,9 +903,11 @@ unsafe extern "C" fn on_buffer_available(
                     let srow = addr.add(row * stride);
                     packed.extend_from_slice(std::slice::from_raw_parts(srow, row_bytes));
                 }
-                ffi::push_video_frame(&packed);
+                ffi::push_video_frame_with_size(&packed, w as usize, h as usize);
             } else if n < 3 {
-                log::error!("avscreen video buf dropped: size={size} expected={expected}");
+                log::error!(
+                    "avscreen video buf dropped: {w}x{h} stride={stride} size={size} expected={expected}"
+                );
             }
         }
         OH_SCREEN_CAPTURE_BUFFERTYPE_AUDIO_INNER | OH_SCREEN_CAPTURE_BUFFERTYPE_AUDIO_MIC => {
@@ -866,10 +998,14 @@ extern "C" {
 
 type FnShowCursor = unsafe extern "C" fn(*mut OH_AVScreenCapture, bool) -> c_int;
 type FnSetMaxVideoFrameRate = unsafe extern "C" fn(*mut OH_AVScreenCapture, i32) -> c_int;
+type FnSetCanvasRotation = unsafe extern "C" fn(*mut OH_AVScreenCapture, bool) -> c_int;
+type FnResizeCanvas = unsafe extern "C" fn(*mut OH_AVScreenCapture, i32, i32) -> c_int;
 
 struct CaptureExtraApi {
     show_cursor: Option<FnShowCursor>,
     set_max_fps: Option<FnSetMaxVideoFrameRate>,
+    set_canvas_rotation: Option<FnSetCanvasRotation>,
+    resize_canvas: Option<FnResizeCanvas>,
 }
 
 static CAPTURE_EXTRA_API: OnceLock<Option<CaptureExtraApi>> = OnceLock::new();
@@ -896,12 +1032,42 @@ fn capture_extra_api() -> Option<&'static CaptureExtraApi> {
                         )
                         .ok()
                         .map(|sym| *sym),
+                    set_canvas_rotation: lib
+                        .symbol::<FnSetCanvasRotation>("OH_AVScreenCapture_SetCanvasRotation")
+                        .ok()
+                        .map(|sym| *sym),
+                    resize_canvas: lib
+                        .symbol::<FnResizeCanvas>("OH_AVScreenCapture_ResizeCanvas")
+                        .ok()
+                        .map(|sym| *sym),
                 }
             };
             std::mem::forget(lib);
             Some(api)
         })
         .as_ref()
+}
+
+unsafe fn set_canvas_rotation(capture: *mut OH_AVScreenCapture, rotate: bool) {
+    if capture.is_null() {
+        return;
+    }
+    if let Some(func) = capture_extra_api().and_then(|api| api.set_canvas_rotation) {
+        let ret = func(capture, rotate);
+        log::info!("avscreen SetCanvasRotation({rotate}) -> {ret}");
+    }
+}
+
+unsafe fn resize_canvas(capture: *mut OH_AVScreenCapture, width: i32, height: i32) -> bool {
+    if capture.is_null() || width <= 0 || height <= 0 {
+        return false;
+    }
+    if let Some(func) = capture_extra_api().and_then(|api| api.resize_canvas) {
+        let ret = func(capture, width, height);
+        log::info!("avscreen ResizeCanvas({width}x{height}) -> {ret}");
+        return ret == AV_SCREEN_CAPTURE_ERR_OK;
+    }
+    false
 }
 
 unsafe fn show_cursor(capture: *mut OH_AVScreenCapture, show: bool) {
